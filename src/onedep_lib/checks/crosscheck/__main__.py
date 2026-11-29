@@ -14,20 +14,20 @@ from pathlib import Path
 
 from onedep_lib.checks.crosscheck.checks import Context, validate
 from onedep_lib.checks.crosscheck.dictionary import DEFAULT_DICTIONARY_PATH, DEFAULT_EXTENSION_PATH
-from onedep_lib.checks.crosscheck.rules import DEFAULT_RULES_PATH, load_rules
+from onedep_lib.checks.crosscheck.rules import DEFAULT_CONTEXT, DEFAULT_RULES_PATH, load_rules
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m onedep_lib.checks.crosscheck",
-        description="Run the deposition rules in cross_checks_deposition_rules.cif on mmCIF files (parsed with gemmi).",
+        description="Run the data rules in pdbx_data_rules.cif on mmCIF files (parsed with gemmi).",
     )
     parser.add_argument("files", nargs="+", type=Path, help="mmCIF files to check")
     parser.add_argument(
         "--rules",
         type=Path,
         default=DEFAULT_RULES_PATH,
-        help="rule store (default: onedep_lib/schemas/cif/cross_checks_deposition_rules.cif)",
+        help="rule store (default: onedep_lib/schemas/cif/pdbx_data_rules.cif)",
     )
     parser.add_argument(
         "--dict",
@@ -40,12 +40,19 @@ def main(argv=None) -> int:
         "--extension",
         type=Path,
         default=DEFAULT_EXTENSION_PATH,
-        help="dictionary defining the rule store (default: the packaged mmcif_pdbx_deposition_rules_ext.dic)",
+        help="dictionary defining the rule store (default: the packaged mmcif_pdbx_data_rules_ext.dic)",
     )
     parser.add_argument(
         "--rule-warnings",
         action="store_true",
         help="print rule-store warnings (e.g. items missing from the PDBx/mmCIF dictionary) to stderr",
+    )
+    parser.add_argument(
+        "--context",
+        default=DEFAULT_CONTEXT,
+        metavar="NAME",
+        help=f"evaluation context: run the rules enabled for it, at its severities (default: {DEFAULT_CONTEXT}; "
+        "the extension dictionary defines deposition and archive)",
     )
     parser.add_argument(
         "--code",
@@ -70,7 +77,12 @@ def main(argv=None) -> int:
         for warning in rules.warnings:
             print(f"warning: {warning}", file=sys.stderr)
 
-    context = Context({c.upper() for c in args.code})
+    if args.context not in rules.context_names:
+        print(f"Unknown context {args.context!r}; expected one of {', '.join(rules.context_names)}", file=sys.stderr)
+        return 2
+    if not rules.in_context(args.context):
+        print(f"warning: no rules are enabled in the {args.context} context", file=sys.stderr)
+    context = Context(args.context, {c.upper() for c in args.code})
 
     status = 0
     report = {}

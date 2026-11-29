@@ -1,7 +1,7 @@
 # crosscheck
 
-Runs the deposition rules defined in
-`onedep_lib/schemas/cif/cross_checks_deposition_rules.cif` on mmCIF files.
+Runs the data rules defined in `onedep_lib/schemas/cif/pdbx_data_rules.cif`
+on mmCIF files.
 [gemmi](https://gemmi.readthedocs.io/) parses the rule store, both
 dictionaries and the input file, so this package has no CIF parser of its own.
 Dictionary validation of the input file (types, enumerations, mandatory items,
@@ -11,33 +11,48 @@ Three schema files in `onedep_lib/schemas/cif/` are used:
 
 | File | Role |
 |---|---|
-| `cross_checks_deposition_rules.cif` | The rules. |
-| `mmcif_pdbx_deposition_rules_ext.dic` | Defines the rule store's categories and how rules are evaluated. The store is checked against it when loaded. |
+| `pdbx_data_rules.cif` | The rules. |
+| `mmcif_pdbx_data_rules_ext.dic` | Defines the rule store's categories and how rules are evaluated. The store is checked against it when loaded. |
 | `mmcif_pdbx_v50.dic` | The PDBx/mmCIF dictionary: types and enumerations of the items the rules name. |
 
 | Code | Purpose |
 |---|---|
 | `dictionary.py` | Reads a DDL2 dictionary with `gemmi.cif`: categories and keys, item types, mandatory codes, defaults, enumerations (with details) and links. Converts values to numbers, dates or text by item type. |
 | `rules.py` | Reads the rule store into a `RuleSet` of `Rule`s, each with its `Condition`s, parameters, `Join`s and `RowSelection`s, and checks it against both dictionaries. |
-| `checks.py` | `Category` wraps a gemmi mmCIF table (`Block.find_mmcif_category`) and reads values column by column; `CrossChecker` evaluates each enabled rule; `validate()` is the entry point. |
+| `checks.py` | `Category` wraps a gemmi mmCIF table (`Block.find_mmcif_category`) and reads values column by column; `CrossChecker` evaluates the rules enabled in the evaluation context; `validate()` is the entry point. |
 | `__main__.py` | Command line interface. |
 
 ## The rule store
 
-The store has five categories, all defined in the extension dictionary:
+The store has six categories, all defined in the extension dictionary:
 
-- `_pdbx_deposition_rule`: id, family, severity (`ERROR`, `WARNING`, `INFO`),
-  scope category, message (with `[{placeholder}]` fields), `enabled`,
-  `procedural_method`, and flags saying which of the other records it has.
-- `_pdbx_deposition_rule_condition`: the WHEN, THEN and UNLESS conditions, each
+- `_pdbx_data_rule`: id, family, scope category, message (with
+  `[{placeholder}]` fields), `procedural_method`, and flags saying which of the
+  join, row-selection and parameter records it has.
+- `_pdbx_data_rule_context`: the contexts a rule runs in (`deposition`,
+  `archive`), with its severity (`ERROR`, `WARNING`, `INFO`) and `enabled` flag
+  in each. Every rule needs at least one.
+- `_pdbx_data_rule_condition`: the WHEN, THEN and UNLESS conditions, each
   with an operator, a value or `compare_item_name`, a `group_operator`, a
   `quantifier` and a `value_transform`.
-- `_pdbx_deposition_rule_join`: how scope rows pair with partner rows, and
+- `_pdbx_data_rule_join`: how scope rows pair with partner rows, and
   `on_no_match` (`SKIP`, `FAIL`, `SINGLE_ROW_FALLBACK`).
-- `_pdbx_deposition_rule_row_selection`: restricts a category to its MIN or MAX
+- `_pdbx_data_rule_row_selection`: restricts a category to its MIN or MAX
   row by an item, per `group_by` group, or to the rows that have a value outside
   `exclude_items` (`ANY_VALUE`).
-- `_pdbx_deposition_rule_param`: name/value settings.
+- `_pdbx_data_rule_param`: name/value settings.
+
+### Evaluation contexts
+
+Each run has one evaluation context, `deposition` by default (`--context`, or
+`Context(name=...)`). Only the rules listed for that context with `enabled`
+YES are evaluated, and their findings take the severity given for it, so one
+rule can be an error at deposition and a warning in the archive. The context
+names are those the extension dictionary enumerates for
+`_pdbx_data_rule_context.context`.
+
+The packaged rules all run at deposition; none has an `archive` record yet, so
+an archive run evaluates nothing (the command line warns about this).
 
 ### Checks when loading
 
@@ -58,7 +73,8 @@ The store has five categories, all defined in the extension dictionary:
   - ordering operators compare numeric or date items, and `ABS` applies to numeric items;
   - joins and row selections refer to the right categories, with one join per partner
     category; `MIN` / `MAX` need a numeric or date `selector_item`;
-  - `param_flag`, `join_flag` and `row_selection_flag` match the records present.
+  - `param_flag`, `join_flag` and `row_selection_flag` match the records present;
+  - every rule has at least one context record.
 
   A parameter name the extension dictionary does not describe is a warning.
 - **Against the PDBx/mmCIF dictionary:** every category the rules name must
@@ -99,7 +115,7 @@ The other families (`pairwise_order`, `conditional_presence`,
 conditions alone.
 
 A rule with an `experiment_code` parameter (e.g. `PDB`) applies only when that
-accession code type is requested (`--code`, or `Context(requested_codes)`).
+accession code type is requested (`--code`, or `Context(requested_codes=...)`).
 Everything else that decides whether a rule applies is in its conditions, for
 example `WHEN _exptl.method IN ...` for rules that apply to some experiments.
 
@@ -184,11 +200,12 @@ Exit status: `0` no errors (warnings and info allowed), `1` at least one error,
 |---|---|
 | `--json` | Print findings as JSON (`severity`, `item`, `message`, `rule_id`, `line`, `row`). |
 | `--errors-only` | Drop warnings and info findings. |
+| `--context NAME` | Evaluation context: `deposition` (default) or `archive`. Runs the rules enabled for it, at its severities. |
 | `--code CODE` | Requested accession code type for rules with an `experiment_code` parameter (e.g. `PDB`). Repeatable. |
 | `--lenient` | Accept duplicate tags (last value wins) instead of rejecting the file. Not available for `.gz` files. |
-| `--rules FILE` | Use another rule store instead of the packaged `cross_checks_deposition_rules.cif`. |
+| `--rules FILE` | Use another rule store instead of the packaged `pdbx_data_rules.cif`. |
 | `--dict FILE` | Use another PDBx/mmCIF dictionary instead of the packaged `mmcif_pdbx_v50.dic`. |
-| `--extension FILE` | Use another extension dictionary instead of the packaged `mmcif_pdbx_deposition_rules_ext.dic`. |
+| `--extension FILE` | Use another extension dictionary instead of the packaged `mmcif_pdbx_data_rules_ext.dic`. |
 | `--rule-warnings` | Print rule-store warnings (e.g. items missing from the PDBx/mmCIF dictionary) to stderr. |
 
 Without `--code`, `experiment_code` rules are skipped.
@@ -198,6 +215,9 @@ Example:
 ```bash
 # PDB code requested, JSON output
 python -m onedep_lib.checks.crosscheck --code PDB --json entry.cif
+
+# Archive context
+python -m onedep_lib.checks.crosscheck --context archive entry.cif
 ```
 
 ## Use from Python
@@ -207,7 +227,7 @@ from pathlib import Path
 from onedep_lib.checks.crosscheck import Context, load_rules, validate
 
 rules = load_rules()  # read and check the rule store and dictionaries once, reuse for many files
-for f in validate(Path("entry.cif"), rules=rules, context=Context({"PDB"})):
+for f in validate(Path("entry.cif"), rules=rules, context=Context("deposition", {"PDB"})):
     print(f.severity, f.item, f.line, f.row, f.rule_id, f.message)
 ```
 

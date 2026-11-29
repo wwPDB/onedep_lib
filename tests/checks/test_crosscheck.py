@@ -16,7 +16,8 @@ from onedep_lib.checks.crosscheck import (  # noqa: E402
 )
 from onedep_lib.checks.crosscheck.__main__ import main  # noqa: E402
 
-RULE_TAGS = ("id", "family", "severity", "scope_category", "procedural_method", "message", "enabled")
+RULE_TAGS = ("id", "family", "scope_category", "procedural_method", "message")
+CONTEXT_TAGS = ("rule_id", "context", "severity", "enabled")
 FLAG_TAGS = ("param_flag", "join_flag", "row_selection_flag")
 CONDITION_TAGS = (
     "rule_id",
@@ -46,12 +47,14 @@ def _pad(rows, tags):
     return [tuple(r) + (None,) * (len(tags) - len(r)) for r in rows]
 
 
-def make_store(rules, conditions=(), params=(), joins=(), selections=(), flags=None):
+def make_store(rules, conditions=(), params=(), joins=(), selections=(), flags=None, contexts=None):
     """
     A rule store as text. rules: (id, family, scope, message); conditions and
     selections are padded with '.'. Flags are derived from the records given
-    unless overridden.
+    unless overridden. Without contexts, every rule is an ERROR at deposition.
     """
+    if contexts is None:
+        contexts = [(rule[0], "deposition", "ERROR", "YES") for rule in rules]
     rule_rows = []
     for rule_id, family, scope, message in rules:
         derived = [
@@ -60,14 +63,15 @@ def make_store(rules, conditions=(), params=(), joins=(), selections=(), flags=N
             "YES" if any(s[0] == rule_id for s in selections) else "NO",
         ]
         method = message.split(":", 1)[0] if family == "procedural" else None
-        rule_rows.append((rule_id, family, "ERROR", scope, method, message, "YES", *(flags or derived)))
+        rule_rows.append((rule_id, family, scope, method, message, *(flags or derived)))
     return (
         "data_rules\n"
-        + _loop("pdbx_deposition_rule", RULE_TAGS + FLAG_TAGS, rule_rows)
-        + _loop("pdbx_deposition_rule_condition", CONDITION_TAGS, _pad(conditions, CONDITION_TAGS))
-        + _loop("pdbx_deposition_rule_param", ("rule_id", "name", "value"), params)
-        + _loop("pdbx_deposition_rule_join", JOIN_TAGS, joins)
-        + _loop("pdbx_deposition_rule_row_selection", SELECTION_TAGS, _pad(selections, SELECTION_TAGS))
+        + _loop("pdbx_data_rule", RULE_TAGS + FLAG_TAGS, rule_rows)
+        + _loop("pdbx_data_rule_context", CONTEXT_TAGS, contexts)
+        + _loop("pdbx_data_rule_condition", CONDITION_TAGS, _pad(conditions, CONDITION_TAGS))
+        + _loop("pdbx_data_rule_param", ("rule_id", "name", "value"), params)
+        + _loop("pdbx_data_rule_join", JOIN_TAGS, joins)
+        + _loop("pdbx_data_rule_row_selection", SELECTION_TAGS, _pad(selections, SELECTION_TAGS))
     )
 
 
@@ -122,7 +126,7 @@ _entity.type
 
 
 def test_packaged_rule_store_loads(rules):
-    assert DEFAULT_RULES_PATH.name == "cross_checks_deposition_rules.cif"
+    assert DEFAULT_RULES_PATH.name == "pdbx_data_rules.cif"
     assert len(rules) == 138
     assert {r.family for r in rules} == {
         "aggregate",
@@ -135,7 +139,11 @@ def test_packaged_rule_store_loads(rules):
         "uniqueness",
     }
     assert rules.dictionary.name == "mmcif_pdbx.dic"
-    assert rules.extension.name == "mmcif_pdbx_deposition_rules_ext.dic"
+    assert rules.extension.name == "mmcif_pdbx_data_rules_ext.dic"
+    assert rules.context_names == ["deposition", "archive"]
+    # Every packaged rule runs at deposition; none has an archive record yet.
+    assert len(rules.in_context("deposition")) == 138
+    assert rules.in_context("archive") == []
     # Named in R136 but not defined in the packaged PDBx/mmCIF dictionary.
     assert rules.warnings == [
         "rule R136: row selection on refine_ls_shell: _refine_ls_shell.pdbx_ordinal is not in mmcif_pdbx.dic"
@@ -159,15 +167,15 @@ def test_store_is_checked_against_the_extension_dictionary(tmp_path):
     text = make_store(
         [("X1", "nonsense", "exptl", "m"), ("X2", "conditional_presence", "exptl", "m")],
         [("X2", 1, "THEN", "_exptl.method", "NOT_EMPTY"), ("X9", 1, "THEN", "_exptl.method", "NOT_EMPTY")],
-    ).replace("_pdbx_deposition_rule.enabled", "_pdbx_deposition_rule.enabled\n_pdbx_deposition_rule.colour")
-    text = text.replace("YES NO NO NO", "YES red NO NO NO")
+    ).replace("_pdbx_data_rule.message", "_pdbx_data_rule.message\n_pdbx_data_rule.colour")
+    text = text.replace("m NO NO NO", "m red NO NO NO")
     path = _write(tmp_path, text, "rules.cif")
     with pytest.raises(RulesError) as exc:
         load_rules(path)
     problems = "\n".join(exc.value.problems)
-    assert "_pdbx_deposition_rule.colour is not defined" in problems
-    assert "_pdbx_deposition_rule.family = 'nonsense' is not one of" in problems
-    assert "'X9' has no _pdbx_deposition_rule.id" in problems
+    assert "_pdbx_data_rule.colour is not defined" in problems
+    assert "_pdbx_data_rule.family = 'nonsense' is not one of" in problems
+    assert "'X9' has no _pdbx_data_rule.id" in problems
 
 
 def test_store_is_checked_against_rule_constraints(custom):
@@ -201,7 +209,7 @@ def test_unknown_parameter_is_a_warning(custom):
         [("X1", 1, "THEN", "_exptl.method", "NOT_EMPTY")],
         params=[("X1", "colour", "red")],
     )
-    assert rules.warnings == ["rule X1: parameter 'colour' is not described in mmcif_pdbx_deposition_rules_ext.dic"]
+    assert rules.warnings == ["rule X1: parameter 'colour' is not described in mmcif_pdbx_data_rules_ext.dic"]
 
 
 def test_ordering_needs_numbers_or_dates(custom):
@@ -473,7 +481,7 @@ def test_cross_reference_and_requested_codes(rules):
     assembly = "data_t\n_pdbx_struct_assembly_depositor_info.id 1\n"
     assembly += "_pdbx_struct_assembly_auth_evidence_depositor_info.assembly_id 2\n"
     assert _run(assembly, rules) == []
-    assert [f.rule_id for f in _run(assembly, rules, Context({"PDB"}))] == ["R117"]
+    assert [f.rule_id for f in _run(assembly, rules, Context(requested_codes={"PDB"}))] == ["R117"]
 
 
 # -- evaluation features not used by the packaged rules -------------------------
@@ -610,6 +618,57 @@ _struct_ref_seq_dif.details
     assert _ids(_run(text, rules)) == [("X1", 2)]
 
 
+# -- evaluation contexts --------------------------------------------------------
+
+STATUS = """data_t
+_pdbx_database_status.date_begin_deposition 2020-08-10
+_pdbx_database_status.date_end_processing 2020-07-01
+"""
+
+
+def _date_rule(custom, contexts):
+    return custom(
+        [("X1", "pairwise_order", "pdbx_database_status", "Begin after end")],
+        [
+            (
+                "X1",
+                1,
+                "THEN",
+                "_pdbx_database_status.date_begin_deposition",
+                "LE_ITEM",
+                None,
+                "_pdbx_database_status.date_end_processing",
+            )
+        ],
+        contexts=contexts,
+    )
+
+
+def test_context_selects_rules_and_severity(custom):
+    rules = _date_rule(custom, [("X1", "deposition", "ERROR", "YES"), ("X1", "archive", "WARNING", "YES")])
+    assert [f.severity for f in _run(STATUS, rules)] == ["error"]
+    assert [f.severity for f in _run(STATUS, rules, Context("archive"))] == ["warning"]
+
+
+def test_rule_runs_only_where_listed_and_enabled(custom):
+    rules = _date_rule(custom, [("X1", "deposition", "ERROR", "YES"), ("X1", "archive", "ERROR", "NO")])
+    assert rules.in_context("archive") == []
+    assert _run(STATUS, rules, Context("archive")) == []
+    only_archive = _date_rule(custom, [("X1", "archive", "INFO", "YES")])
+    assert _run(STATUS, only_archive) == []
+    assert [f.severity for f in _run(STATUS, only_archive, Context("archive"))] == ["info"]
+
+
+def test_every_rule_needs_a_context(custom):
+    with pytest.raises(RulesError, match="rule X1: has no _pdbx_data_rule_context record"):
+        _date_rule(custom, [])
+
+
+def test_unknown_context(rules):
+    with pytest.raises(ValueError, match="unknown context 'review'; expected one of deposition, archive"):
+        _run(STATUS, rules, Context("review"))
+
+
 # -- command line -----------------------------------------------------------------
 
 
@@ -634,3 +693,13 @@ def test_cli_rule_warnings(tmp_path, capsys):
 def test_cli_unreadable_file(tmp_path, capsys):
     assert main([str(tmp_path / "missing.cif")]) == 2
     assert "cannot read" in capsys.readouterr().err
+
+
+def test_cli_context(tmp_path, capsys):
+    bad = _write(tmp_path, DUPLICATE_ENTITY)
+    assert main([str(bad), "--context", "archive"]) == 0
+    captured = capsys.readouterr()
+    assert "no rules are enabled in the archive context" in captured.err
+    assert "0 issue(s)" in captured.out
+    assert main([str(bad), "--context", "review"]) == 2
+    assert "Unknown context 'review'" in capsys.readouterr().err

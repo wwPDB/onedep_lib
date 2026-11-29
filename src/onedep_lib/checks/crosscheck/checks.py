@@ -1,15 +1,20 @@
 """
-Run the deposition rules against an mmCIF block parsed by gemmi.
+Run the data rules against an mmCIF block parsed by gemmi.
+
+Rules run in one evaluation context (deposition by default; the contexts are
+those of _pdbx_data_rule_context.context): only rules listed and enabled for
+that context in _pdbx_data_rule_context are evaluated, and their findings take
+the severity given for it.
 
 Each rule is evaluated as the extension dictionary describes
-(_pdbx_deposition_rule_condition), separately for each row of its scope
+(_pdbx_data_rule_condition), separately for each row of its scope
 category:
 
 1. rows of each category the rule refers to are restricted by
-   _pdbx_deposition_rule_row_selection (the MIN or MAX row per group, or
+   _pdbx_data_rule_row_selection (the MIN or MAX row per group, or
    every row with a value: ANY_VALUE);
 2. each remaining scope row is paired with rows of each partner category
-   through _pdbx_deposition_rule_join, or with every row when the rule has no
+   through _pdbx_data_rule_join, or with every row when the rule has no
    join; a scope row without a match is skipped, reported, or paired by the
    single-row fallback, as on_no_match says;
 3. the rule applies when its WHEN conditions hold and its UNLESS conditions do
@@ -42,6 +47,7 @@ from gemmi import cif
 
 from onedep_lib.checks.crosscheck.dictionary import DATE, NUMBER, TEXT, Dictionary, convert
 from onedep_lib.checks.crosscheck.rules import (
+    DEFAULT_CONTEXT,
     EXISTENCE_OPERATORS,
     ITEM_OPERATORS,
     Condition,
@@ -75,8 +81,13 @@ class Finding:
 
 @dataclass
 class Context:
-    """What the depositor asked for: requested accession codes (e.g. PDB) for experiment_code rules."""
+    """
+    How the data are being checked: the evaluation context (e.g. deposition or
+    archive), which selects the rules and their severities, and the requested
+    accession code types (e.g. PDB) for experiment_code rules.
+    """
 
+    name: str = DEFAULT_CONTEXT
     requested_codes: set[str] = field(default_factory=set)
 
     @classmethod
@@ -215,13 +226,15 @@ class Category:
 
 
 class CrossChecker:
-    """Runs every enabled rule of a RuleSet against one data block."""
+    """Runs the rules of a RuleSet that are enabled in the context against one data block."""
 
     def __init__(self, block: cif.Block, rules: RuleSet, context: Context | None = None):
         self.block = block
         self.rules = rules
         self.dictionary = rules.dictionary
         self.context = context or Context.empty()
+        if self.context.name not in rules.context_names:
+            raise ValueError(f"unknown context {self.context.name!r}; expected one of {', '.join(rules.context_names)}")
         self.findings: list[Finding] = []
         self._categories: dict[str, Category] = {}
         self._selected: dict[tuple[str, str], list[int]] = {}
@@ -243,11 +256,14 @@ class CrossChecker:
 
     def report(self, rule: Rule, cat: Category, item: str, row: int, message: str) -> None:
         line, loop_row = cat.location(item, row)
-        self.findings.append(Finding(rule.severity, cat.full(item), message, rule.id, line, loop_row))
+        self.findings.append(Finding(self._severity(rule), cat.full(item), message, rule.id, line, loop_row))
+
+    def _severity(self, rule: Rule) -> str:
+        return rule.severity_in(self.context.name)
 
     def run(self) -> list[Finding]:
-        for rule in self.rules:
-            if not rule.enabled or not self._in_effect(rule):
+        for rule in self.rules.in_context(self.context.name):
+            if not self._in_effect(rule):
                 continue
             if rule.family == "uniqueness":
                 self._uniqueness(rule)
@@ -540,7 +556,7 @@ class CrossChecker:
             fields.update(item2CrossValue=right, right_value=right)
         if at.name == "atom_site":
             fields.update(self._atom_display(at, ai))
-        message = _render(rule.message, **fields) or "Deposition rule failed"
+        message = _render(rule.message, **fields) or "Data rule failed"
         detail = None
         if cond.operator in _ITEM_COMPARE:
             detail = f"value={left}, condition {_ITEM_COMPARE[cond.operator][1]} {cond.compare}"
@@ -554,7 +570,7 @@ class CrossChecker:
             detail = f"value={left}; expected type: {', '.join(cond.values)}"
         line, loop_row = at.location(cond.item.item, ai) if len(at) else scope.location(cond.item.item, i)
         text = f"{message} ({detail})" if detail else message
-        self.findings.append(Finding(rule.severity, cond.item.tag, text, rule.id, line, loop_row))
+        self.findings.append(Finding(self._severity(rule), cond.item.tag, text, rule.id, line, loop_row))
 
     # -- families -------------------------------------------------------------------
 
@@ -728,13 +744,14 @@ def validate(
     lenient: bool = False,
 ) -> list[Finding]:
     """
-    Run all deposition rules on the first data block of an mmCIF file.
+    Run all data rules on the first data block of an mmCIF file.
 
     rules is a RuleSet from load_rules(); without it the store at rules_path
     (or the packaged one) is loaded against the PDBx/mmCIF dictionary at
-    dictionary_path (or the packaged v50 dictionary). context gives the
-    requested accession codes for experiment_code rules, which are skipped
-    without one. lenient=True lets gemmi accept duplicate tags (the last value
+    dictionary_path (or the packaged v50 dictionary). context names the
+    evaluation context (deposition by default), which selects the rules and
+    their severities, and the requested accession codes for experiment_code
+    rules, which are skipped without one. lenient=True lets gemmi accept duplicate tags (the last value
     wins) instead of rejecting the file.
     """
     rules = rules or load_rules(rules_path, dictionary_path)

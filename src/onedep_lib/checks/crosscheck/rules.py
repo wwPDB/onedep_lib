@@ -1,8 +1,8 @@
 """
-Load the deposition rule store (onedep_lib/schemas/cif/cross_checks_deposition_rules.cif) with gemmi.
+Load the data rule store (onedep_lib/schemas/cif/pdbx_data_rules.cif) with gemmi.
 
 The store's categories are defined in the extension dictionary
-mmcif_pdbx_deposition_rules_ext.dic, and the store is checked against it:
+mmcif_pdbx_data_rules_ext.dic, and the store is checked against it:
 every column must be defined there, mandatory items must have a value,
 enumerated items must use an enumerated value, defaults fill unset values,
 category keys must be unique and rule_id links must resolve.
@@ -11,7 +11,8 @@ The rules are then checked against the PDBx/mmCIF dictionary (every category
 and item they name) and against the constraints the extension dictionary
 describes in prose: one group operator per role, at most one partner category
 per condition, compare items placed as described, known item types for
-MATCHES_TYPE, flags matching the records present, and so on. All problems are collected and raised together as a
+MATCHES_TYPE, flags matching the records present, at least one context per
+rule, and so on. All problems are collected and raised together as a
 RulesError. An item missing from the PDBx/mmCIF dictionary is only a warning,
 since dictionary versions differ; an unknown category is an error.
 """
@@ -33,7 +34,10 @@ from onedep_lib.checks.crosscheck.dictionary import (
     load_extension,
 )
 
-DEFAULT_RULES_PATH = SCHEMA_DIR / "cross_checks_deposition_rules.cif"
+DEFAULT_RULES_PATH = SCHEMA_DIR / "pdbx_data_rules.cif"
+
+# The evaluation context used when none is given.
+DEFAULT_CONTEXT = "deposition"
 
 ROLES = ("WHEN", "THEN", "UNLESS")
 EXISTENCE_OPERATORS = {"EXISTS", "NOT_EXISTS", "EMPTY", "NOT_EMPTY"}
@@ -87,7 +91,7 @@ def item_names(value: str | None) -> tuple[ItemName, ...]:
 
 @dataclass(frozen=True)
 class Condition:
-    """One row of _pdbx_deposition_rule_condition."""
+    """One row of _pdbx_data_rule_condition."""
 
     ordinal: int
     role: str  # WHEN, THEN or UNLESS
@@ -122,7 +126,7 @@ class Condition:
 
 @dataclass(frozen=True)
 class Join:
-    """One row of _pdbx_deposition_rule_join: scope items matched with partner items."""
+    """One row of _pdbx_data_rule_join: scope items matched with partner items."""
 
     ordinal: int
     scope_items: tuple[ItemName, ...]
@@ -137,7 +141,7 @@ class Join:
 @dataclass(frozen=True)
 class RowSelection:
     """
-    One row of _pdbx_deposition_rule_row_selection: keep the MIN or MAX row
+    One row of _pdbx_data_rule_row_selection: keep the MIN or MAX row
     (by selector_item) per group_by group, or every row with a value outside
     exclude_items (ANY_VALUE).
     """
@@ -149,18 +153,26 @@ class RowSelection:
     exclude_items: tuple[ItemName, ...] = ()
 
 
+@dataclass(frozen=True)
+class RuleContext:
+    """One row of _pdbx_data_rule_context: the rule's severity, and whether it runs, in a context."""
+
+    context: str  # e.g. deposition or archive
+    severity: str  # error, warning or info
+    enabled: bool = True
+
+
 @dataclass
 class Rule:
-    """One _pdbx_deposition_rule row with everything that refers to it."""
+    """One _pdbx_data_rule row with everything that refers to it."""
 
     id: str
     family: str
-    severity: str  # error, warning or info
     scope_category: str
     method: str | None
     message: str
-    enabled: bool = True
     flags: dict[str, bool] = field(default_factory=dict)  # param_flag, join_flag, row_selection_flag
+    contexts: dict[str, RuleContext] = field(default_factory=dict)  # by context name
     when: list[Condition] = field(default_factory=list)
     then: list[Condition] = field(default_factory=list)
     unless: list[Condition] = field(default_factory=list)
@@ -171,6 +183,14 @@ class Rule:
     @property
     def conditions(self) -> list[Condition]:
         return sorted(self.when + self.then + self.unless, key=lambda c: c.ordinal)
+
+    def runs_in(self, context: str) -> bool:
+        """Whether the rule is listed, and enabled, for the context."""
+        record = self.contexts.get(context)
+        return record is not None and record.enabled
+
+    def severity_in(self, context: str) -> str:
+        return self.contexts[context].severity
 
     @property
     def partner_categories(self) -> list[str]:
@@ -220,6 +240,16 @@ class RuleSet:
 
     def get(self, rule_id: str) -> Rule:
         return self._by_id[rule_id]
+
+    @property
+    def context_names(self) -> list[str]:
+        """The contexts the extension dictionary defines (_pdbx_data_rule_context.context)."""
+        item = self.extension.item("_pdbx_data_rule_context.context")
+        return list(item.enumeration) if item else sorted({c for r in self.rules for c in r.contexts})
+
+    def in_context(self, context: str) -> list[Rule]:
+        """The rules that run in a context."""
+        return [r for r in self.rules if r.runs_in(context)]
 
     def subset(self, *rule_ids: str) -> RuleSet:
         """A RuleSet with only the given rules (in store order)."""
@@ -313,15 +343,13 @@ def _parse_names(value: str | None, where: str, problems: list[str]) -> tuple[It
 
 def _build(rows: dict[str, list[dict]], problems: list[str]) -> list[Rule]:
     rules: dict[str, Rule] = {}
-    for r in rows["pdbx_deposition_rule"]:
+    for r in rows["pdbx_data_rule"]:
         rules[r["id"]] = Rule(
             id=r["id"],
             family=r["family"] or "",
-            severity=(r["severity"] or "ERROR").lower(),
             scope_category=r["scope_category"] or "",
             method=r["procedural_method"],
             message=r["message"] or "",
-            enabled=(r["enabled"] or "YES") != "NO",
             flags={k: (r.get(k) or "NO") == "YES" for k in ("param_flag", "join_flag", "row_selection_flag")},
         )
 
@@ -332,7 +360,7 @@ def _build(rows: dict[str, list[dict]], problems: list[str]) -> list[Rule]:
             problems.append(f"{where}: ordinal {row['ordinal']!r} is not an integer")
             return 0
 
-    for c in rows["pdbx_deposition_rule_condition"]:
+    for c in rows["pdbx_data_rule_condition"]:
         rule = rules.get(c["rule_id"])
         where = f"rule {c['rule_id']} condition {c['ordinal']}"
         items = _parse_names(c["item_name"], where, problems)
@@ -355,11 +383,16 @@ def _build(rows: dict[str, list[dict]], problems: list[str]) -> list[Rule]:
         for role in ROLES:
             getattr(rule, role.lower()).sort(key=lambda c: c.ordinal)
 
-    for p in rows["pdbx_deposition_rule_param"]:
+    for c in rows["pdbx_data_rule_context"]:
+        if c["rule_id"] in rules:
+            record = RuleContext(c["context"], (c["severity"] or "ERROR").lower(), (c["enabled"] or "YES") != "NO")
+            rules[c["rule_id"]].contexts[record.context] = record
+
+    for p in rows["pdbx_data_rule_param"]:
         if p["rule_id"] in rules:
             rules[p["rule_id"]].params[p["name"]] = p["value"]
 
-    for j in rows["pdbx_deposition_rule_join"]:
+    for j in rows["pdbx_data_rule_join"]:
         rule = rules.get(j["rule_id"])
         where = f"rule {j['rule_id']} join {j['ordinal']}"
         scope_items = _parse_names(j["scope_item_names"], where, problems)
@@ -371,7 +404,7 @@ def _build(rows: dict[str, list[dict]], problems: list[str]) -> list[Rule]:
             problems.append(f"{where}: a second join to {join.partner_category}")
         rule.joins[join.partner_category] = join
 
-    for s in rows["pdbx_deposition_rule_row_selection"]:
+    for s in rows["pdbx_data_rule_row_selection"]:
         rule = rules.get(s["rule_id"])
         where = f"rule {s['rule_id']} row selection on {s['category_id']}"
         selector_item = _parse_names(s["selector_item"], where, problems)
@@ -399,6 +432,8 @@ def _check_rule(rule: Rule, dic: Dictionary, ext: Dictionary, problems: list[str
         problem("needs at least one THEN condition")
     if rule.family == "procedural" and not rule.method:
         problem("procedural rule without procedural_method")
+    if not rule.contexts:
+        problem("has no _pdbx_data_rule_context record")
 
     # Flags must match the records present.
     for flag, present in (
@@ -506,7 +541,7 @@ def _check_rule(rule: Rule, dic: Dictionary, ext: Dictionary, problems: list[str
             known_item(name, where)
 
     # Parameter names are those the extension dictionary gives as examples.
-    param_name = ext.item("_pdbx_deposition_rule_param.name")
+    param_name = ext.item("_pdbx_data_rule_param.name")
     known_params = set(param_name.examples) if param_name else set()
     for name in rule.params:
         if known_params and name not in known_params:
@@ -537,8 +572,8 @@ def load_rules(
     problems: list[str] = []
     warnings: list[str] = []
     rows = _store_rows(block, ext, problems)
-    if not rows.get("pdbx_deposition_rule"):
-        problems.append("rule store has no _pdbx_deposition_rule rows")
+    if not rows.get("pdbx_data_rule"):
+        problems.append("rule store has no _pdbx_data_rule rows")
     rules = _build(rows, problems) if not problems else []
     for rule in rules:
         _check_rule(rule, dic, ext, problems, warnings)

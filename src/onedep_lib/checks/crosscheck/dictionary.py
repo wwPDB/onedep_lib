@@ -5,7 +5,7 @@ Two dictionaries are used:
 
 - the PDBx/mmCIF dictionary (schemas/cif/mmcif_pdbx_v50.dic), for the type,
   enumeration and category of every item a rule refers to;
-- the deposition-rules extension (schemas/cif/mmcif_pdbx_deposition_rules_ext.dic),
+- the data-rules extension (schemas/cif/mmcif_pdbx_data_rules_ext.dic),
   which defines the rule store's own categories: their keys, mandatory items,
   defaults, enumerations and links.
 
@@ -25,7 +25,7 @@ from gemmi import cif
 
 SCHEMA_DIR = Path(__file__).resolve().parents[2] / "schemas" / "cif"
 DEFAULT_DICTIONARY_PATH = SCHEMA_DIR / "mmcif_pdbx_v50.dic"
-DEFAULT_EXTENSION_PATH = SCHEMA_DIR / "mmcif_pdbx_deposition_rules_ext.dic"
+DEFAULT_EXTENSION_PATH = SCHEMA_DIR / "mmcif_pdbx_data_rules_ext.dic"
 
 # Kinds of value, from the item type.
 NUMBER = "number"
@@ -204,5 +204,5 @@ def load_dictionary(path: Path | None = None) -> Dictionary:
 
 
 def load_extension(path: Path | None = None) -> Dictionary:
-    """The deposition-rules extension dictionary (packaged by default); cached per path."""
+    """The data-rules extension dictionary (packaged by default); cached per path."""
     return _load(str(Path(path or DEFAULT_EXTENSION_PATH).resolve()))
