@@ -64,7 +64,9 @@ class DepositConfig:
         allowed_redirect_domain: Domain suffix that redirect targets must belong to.
         fetch_local_schema: Whether to use the bundled local JSON schemas instead
             of fetching them from schema_base_url.
-        local_schema_cache_dir: Directory containing the bundled local JSON schemas.
+        local_json_cache_dir: Directory containing the bundled local JSON schemas.
+        local_cif_cache_dir: Directory containing the bundled local mmCIF schemas
+            (PDBx/mmCIF dictionary and data rules).
         schema_base_url: Base URL to fetch remote JSON schemas from.
         schema_cache_dir: Local directory used to cache remote JSON schemas.
         session_dir: Local directory used to store deposition session state.
@@ -78,7 +80,8 @@ class DepositConfig:
     redirect: bool = True
     allowed_redirect_domain: str = "wwpdb.org"
     fetch_local_schema: bool = True
-    local_schema_cache_dir: Path = field(default_factory=lambda: Path(__file__).parent / "schemas" / "json")
+    local_json_cache_dir: Path = field(default_factory=lambda: Path(__file__).parent / "schemas" / "json")
+    local_cif_cache_dir: Path = field(default_factory=lambda: Path(__file__).parent / "schemas" / "cif")
     schema_base_url: str = "https://schemas.wwpdb.org/nextdep"
     schema_cache_dir: Path = field(default_factory=lambda: Path.home() / ".onedep" / "schemas")
     session_dir: Path = field(default_factory=lambda: Path.home() / ".onedep" / "sessions")
@@ -128,7 +131,7 @@ class DepositConfig:
                 in an [auths.<fqdn>] section.
         """
         valid_fields = {f.name for f in fields(cls)}
-        path_fields = {"local_schema_cache_dir", "schema_cache_dir", "session_dir", "config_path"}
+        path_fields = {"local_json_cache_dir", "local_cif_cache_dir", "schema_cache_dir", "session_dir", "config_path"}
         merged: dict[str, object] = {}
 
         config_path_override = overrides.pop("config_path", None)

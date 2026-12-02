@@ -555,19 +555,24 @@ def _check_rule(rule: Rule, dic: Dictionary, ext: Dictionary, problems: list[str
 
 
 def load_rules(
-    path: Path | None = None,
-    dictionary_path: Path | None = None,
-    extension_path: Path | None = None,
+    path: Path | cif.Document | None = None,
+    dictionary: Path | Dictionary | None = None,
+    extension: Path | Dictionary | None = None,
 ) -> RuleSet:
     """
     Read and check the rule store; defaults are the packaged store and dictionaries.
 
+    The rule store may be given as a path or a document already parsed by
+    gemmi, and each dictionary as a path or a Dictionary, so a caller with its
+    own source of schemas (e.g. a SchemaProvider) can pass what it read.
+
     Raises RulesError listing every problem found. Items missing from the
     PDBx/mmCIF dictionary are reported in RuleSet.warnings instead.
     """
-    ext = load_extension(extension_path)
-    dic = load_dictionary(dictionary_path)
-    block = cif.read(str(path or DEFAULT_RULES_PATH)).sole_block()
+    ext = extension if isinstance(extension, Dictionary) else load_extension(extension)
+    dic = dictionary if isinstance(dictionary, Dictionary) else load_dictionary(dictionary)
+    document = path if isinstance(path, cif.Document) else cif.read(str(path or DEFAULT_RULES_PATH))
+    block = document.sole_block()
 
     problems: list[str] = []
     warnings: list[str] = []

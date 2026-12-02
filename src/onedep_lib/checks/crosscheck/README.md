@@ -176,6 +176,11 @@ Tested with gemmi 0.7.5 and Python 3.9+.
 python -m onedep_lib.checks.crosscheck path/to/entry.cif
 ```
 
+To run the dictionary check too, use the combined command `mmcif-check`
+(`python -m onedep_lib.checks`), which reads each file once and takes all the
+options below plus `--skip-dictionary`, `--skip-crosschecks` and the
+dictionary-check options.
+
 Several files can be given at once. Example output:
 
 ```
@@ -245,6 +250,18 @@ findings = CrossChecker(block, load_rules(), Context.empty()).run()
 `rules.get("R056")` for one rule, `rules.subset("R056", "R062")` to run a few,
 and `rules.dictionary`, `rules.extension` and `rules.warnings` for the two
 dictionaries and the warnings.
+
+`load_rules(rules, dictionary, extension)` takes the rule store as a path or
+a document already parsed by gemmi, and each dictionary as a path or a
+`Dictionary` (which can also be built from a parsed document). That is how
+`onedep_lib.checks.runner.MmcifCheckRunner` loads them from a
+`SchemaProvider` and reports the findings, with the dictionary check's, as a
+`CheckReport` (`Deposition.check_mmcif_file()`).
+
+The command-line pieces are reusable too: `__main__.add_arguments()` defines
+the options, `load()` reads the rule store once and `check_document()` runs
+the rules on a parsed document; `onedep_lib.checks.__main__` combines them
+with the dictionary check's.
 
 ## Behaviour notes
 

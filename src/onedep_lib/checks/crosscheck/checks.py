@@ -751,8 +751,8 @@ def validate(
     dictionary_path (or the packaged v50 dictionary). context names the
     evaluation context (deposition by default), which selects the rules and
     their severities, and the requested accession codes for experiment_code
-    rules, which are skipped without one. lenient=True lets gemmi accept duplicate tags (the last value
-    wins) instead of rejecting the file.
+    rules, which are skipped without one. lenient=True lets gemmi accept
+    duplicate tags (the last value wins) instead of rejecting the file.
     """
     rules = rules or load_rules(rules_path, dictionary_path)
     doc = cif.read_file(str(path), check_level=0) if lenient else cif.read(str(path))

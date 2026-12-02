@@ -43,7 +43,7 @@ def test_get_file_types(exptypes: list[ExperimentType]):
             store.create_session(session)
             config = DepositConfig()
             client = HttpApiClient(config)
-            provider = LocalSchemaProvider(config.local_schema_cache_dir)
+            provider = LocalSchemaProvider(config.local_json_cache_dir)
             runner = CheckRunner(provider)
             dep = Deposition(store=store, api_client=client, check_runner=runner)
             filetypes = dep.get_experiment_file_types()

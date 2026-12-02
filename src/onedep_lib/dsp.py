@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import typing
 import uuid
 from dataclasses import fields
 from datetime import datetime, timezone
@@ -13,7 +12,7 @@ from onedep_lib.apis.deposit.models import DepositError, DepositStatus, Experime
 from onedep_lib.apis.deposit.types import ApiClient
 from onedep_lib.auths.token import TokenStore
 from onedep_lib.checks.report import CheckReport
-from onedep_lib.checks.runner import CheckRunner
+from onedep_lib.checks.runner import CheckRunner, JsonCheckRunner
 from onedep_lib.checks.types import CheckRunner as CheckRunnerProtocol
 from onedep_lib.config import DepositConfig
 from onedep_lib.enums import Country, EMSubType, ExperimentType, FileType
@@ -92,6 +91,16 @@ def _config_for_hostname(config: DepositConfig, hostname: str) -> DepositConfig:
     return _load_config_without_token_env(**overrides)
 
 
+def _default_check_runner(config: DepositConfig) -> CheckRunner:
+    """JSON schemas from the bundled folder or the schema service; mmCIF schemas from the bundled cif folder."""
+    json_provider = (
+        LocalSchemaProvider(config.local_json_cache_dir)
+        if config.fetch_local_schema
+        else RemoteSchemaProvider(config.schema_base_url, config.schema_cache_dir)
+    )
+    return CheckRunner(json_provider, LocalSchemaProvider(config.local_cif_cache_dir))
+
+
 def deposit_init(
     email: str,
     users: list[str],
@@ -104,7 +113,7 @@ def deposit_init(
     _api_client: ApiClient | None = None,
     _check_runner: CheckRunnerProtocol | None = None,
     refinement_software_name: str | None = None,
-    refinement_software_version: str | None = None
+    refinement_software_version: str | None = None,
 ) -> Deposition:
     """Create a new local deposition session.
 
@@ -134,11 +143,7 @@ def deposit_init(
         software_name=refinement_software_name,
         software_version=refinement_software_version,
     )
-    check_runner: CheckRunnerProtocol = _check_runner or CheckRunner(
-        LocalSchemaProvider(config.local_schema_cache_dir)
-        if config.fetch_local_schema
-        else RemoteSchemaProvider(config.schema_base_url, config.schema_cache_dir)
-    )
+    check_runner: CheckRunnerProtocol = _check_runner or _default_check_runner(config)
     session = LocalSession(
         session_id=session_id,
         email=email,
@@ -149,7 +154,7 @@ def deposit_init(
         em_subtype=em_subtype,
         coordinates=coordinates,
         software_name=refinement_software_name,
-        software_version=refinement_software_version
+        software_version=refinement_software_version,
     )
     store.create_session(session)
     return Deposition(store=store, api_client=api_client, check_runner=check_runner)
@@ -187,11 +192,7 @@ def deposit_resume(
         software_name=session.software_name,
         software_version=session.software_version,
     )
-    check_runner: CheckRunnerProtocol = _check_runner or CheckRunner(
-        LocalSchemaProvider(config.local_schema_cache_dir)
-        if config.fetch_local_schema
-        else RemoteSchemaProvider(config.schema_base_url, config.schema_cache_dir)
-    )
+    check_runner: CheckRunnerProtocol = _check_runner or _default_check_runner(config)
     return Deposition(store=store, api_client=api_client, check_runner=check_runner)
 
 
@@ -396,11 +397,11 @@ class Deposition:
         exptype = session.experiment_type.value
         if exptype is None:
             return []
-        subschemas = CheckRunner.subschemas
+        subschemas = JsonCheckRunner.subschemas
         if exptype not in subschemas:
             return []
-        provider = LocalSchemaProvider(DepositConfig().local_schema_cache_dir)
-        schema = provider.get_schema(exptype)
+        provider = LocalSchemaProvider(DepositConfig().local_json_cache_dir)
+        schema = provider.get_json_schema(f"{exptype}.json")
         filetypes = schema.get("enum", [])
         return filetypes
 

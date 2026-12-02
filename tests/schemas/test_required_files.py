@@ -27,7 +27,7 @@ from onedep_lib.config import DepositConfig
 
 @pytest.fixture(scope="module")
 def schema() -> dict:
-    schema_path : Path  = DepositConfig().local_schema_cache_dir / "required_files.json"
+    schema_path : Path  = DepositConfig().local_json_cache_dir / "required_files.json"
     with schema_path.open() as f:
         return json.load(f)
 
@@ -35,7 +35,7 @@ def schema() -> dict:
 @pytest.fixture(scope="module")
 def validator(schema: dict) -> jsonschema.Draft202012Validator:
     from onedep_lib.checks.runner import CheckRunner
-    schema_dir = DepositConfig().local_schema_cache_dir
+    schema_dir = DepositConfig().local_json_cache_dir
     resources = [
         (
             f"{name}.json",

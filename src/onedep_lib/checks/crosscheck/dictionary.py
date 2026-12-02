@@ -96,9 +96,11 @@ class CategoryDef:
 class Dictionary:
     """Items, categories and types of a DDL2 dictionary, looked up case-insensitively."""
 
-    def __init__(self, path: Path):
-        block = cif.read(str(path)).sole_block()
-        self.path = Path(path)
+    def __init__(self, source: Path | cif.Document):
+        """source is the dictionary file, or the dictionary already parsed by gemmi."""
+        document = source if isinstance(source, cif.Document) else cif.read(str(source))
+        block = document.sole_block()
+        self.path = None if isinstance(source, cif.Document) else Path(source)
         self.name = block.name
         self.items: dict[str, ItemDef] = {}
         self.categories: dict[str, CategoryDef] = {}

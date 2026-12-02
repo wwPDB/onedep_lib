@@ -16,7 +16,7 @@ from onedep_lib.session.models import LocalFile, LocalSession
 
 @pytest.fixture
 def files_schema() -> dict:
-    schema_path = DepositConfig().local_schema_cache_dir / "required_files.json"
+    schema_path = DepositConfig().local_json_cache_dir / "required_files.json"
     with schema_path.open() as f:
         return json.load(f)
 

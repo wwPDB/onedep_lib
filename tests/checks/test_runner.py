@@ -7,6 +7,7 @@ from onedep_lib.checks.runner import CheckRunner
 from onedep_lib.config import DepositConfig
 from onedep_lib.enums import EMSubType, ExperimentType, FileType
 from onedep_lib.exceptions import SchemaError
+from onedep_lib.schemas.local import LocalSchemaProvider
 from onedep_lib.session.models import LocalFile
 
 
@@ -21,23 +22,25 @@ class StubSchemaProvider:
 
 
 def _load_files_schema() -> dict:
-    schema_path = DepositConfig().local_schema_cache_dir / "required_files.json"
+    schema_path = DepositConfig().local_json_cache_dir / "required_files.json"
     with schema_path.open() as f:
         return json.load(f)
 
 
 def _load_subschema(name: str) -> dict:
-    schema_path = DepositConfig().local_schema_cache_dir / f"{name}.json"
+    schema_path = DepositConfig().local_json_cache_dir / f"{name}.json"
     with schema_path.open() as f:
         return json.load(f)
 
 
 @pytest.fixture
 def runner_with_files_schema() -> CheckRunner:
-    provider = StubSchemaProvider({
-        "required_files": _load_files_schema(),
-        **{name: _load_subschema(name) for name in CheckRunner.subschemas},
-    })
+    provider = StubSchemaProvider(
+        {
+            "required_files.json": _load_files_schema(),
+            **{f"{name}.json": _load_subschema(name) for name in CheckRunner.subschemas},
+        }
+    )
     return CheckRunner(schema_provider=provider)
 
 
@@ -134,3 +137,35 @@ def test_check_file_type_returns_info_when_no_schema(runner_no_schema: CheckRunn
     file = LocalFile("f1", "s1", "/tmp/model.cif", FileType.MMCIF_COORD)
     report = runner_no_schema.check_file_type(file, FileType.MMCIF_COORD)
     assert report.ok is True
+
+
+@pytest.fixture(scope="module")
+def runner_with_cif_schemas() -> CheckRunner:
+    config = DepositConfig()
+    return CheckRunner(
+        LocalSchemaProvider(config.local_json_cache_dir), LocalSchemaProvider(config.local_cif_cache_dir)
+    )
+
+
+def _mmcif(tmp_path, text: str) -> LocalFile:
+    path = tmp_path / "model.cif"
+    path.write_text(text)
+    return LocalFile("f1", "s1", str(path), FileType.MMCIF_COORD)
+
+
+def test_check_mmcif_file_runs_dictionary_and_crosschecks(runner_with_cif_schemas: CheckRunner, tmp_path):
+    pytest.importorskip("gemmi")
+    file = _mmcif(tmp_path, "data_test\n_entry.id TEST\nloop_\n_entity.id\n_entity.type\n1 polymer\n1 polymer\n")
+    report = runner_with_cif_schemas.check_mmcif_file(file)
+    assert report.source == "f1"
+    assert report.ok is False
+    codes = [(i.code, i.severity, i.location.item, i.location.row) for i in report.issues]
+    assert ("DICTIONARY.DUPLICATE_KEY", CheckSeverity.WARNING, None, None) in codes
+    assert ("CROSSCHECK.R018", CheckSeverity.ERROR, "_entity.id", 2) in codes
+    assert all(i.location.data_block == "test" for i in report.issues)
+
+
+def test_check_mmcif_file_reports_unreadable_file(runner_with_cif_schemas: CheckRunner, tmp_path):
+    pytest.importorskip("gemmi")
+    report = runner_with_cif_schemas.check_mmcif_file(_mmcif(tmp_path, "data_test\n_entry.id\n"))
+    assert [(i.code, i.severity) for i in report.issues] == [("MMCIF_UNREADABLE", CheckSeverity.FATAL)]
