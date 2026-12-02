@@ -144,11 +144,11 @@ class TokenStore:
             ApiUnreachableError: If the request cannot reach the server.
             ApiError: If the server returns an unexpected error response.
         """
-        # Raise AuthError and exit if no tokens found.
+        # Throw error on missing tokens rather than bootstrap and revoke.
         self._read_entry()
-        # Gets new access+refresh tokens if access token expired.
+        # Refresh if access token is missing or expired (rotating the refresh token).
         access_token = self.get_access_token()
-        # Read entry again to get new refresh token in case it was rotated.
+        # Re-read entry to pick up rotated refresh token, if any.
         entry = self._read_entry()
         try:
             response = requests.post(
