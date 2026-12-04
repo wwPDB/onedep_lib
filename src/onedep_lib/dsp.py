@@ -314,7 +314,7 @@ class Deposition:
         issue). It is then validated against the PDBx/mmCIF dictionary
         (DICTIONARY.* issues) and the data rules in the deposition context
         (CROSSCHECK.<rule id> issues), each issue with its CifLocation. Without
-        gemmi (onedep_lib[gemmi]) the check is skipped with an INFO issue.
+        gemmi (onedep_lib[gemmi]) the check is skipped with a WARNING issue.
         """
         file = self._store.get_file(file_id)
         return self._check_runner.check_mmcif_file(file)

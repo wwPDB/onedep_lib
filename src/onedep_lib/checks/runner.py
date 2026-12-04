@@ -148,7 +148,7 @@ class MmcifCheckRunner(SchemaCheckRunner):
     The dictionary, the data rules and the rules' extension dictionary are read
     once, on first use, from the schema provider (e.g. a LocalSchemaProvider
     for the bundled schemas/cif folder). These checks need gemmi, an optional
-    dependency (onedep_lib[gemmi]); without it they are skipped with an INFO issue.
+    dependency (onedep_lib[gemmi]); without it they are skipped with a WARNING issue.
     """
 
     dictionary_schema = "mmcif_pdbx_v50.dic"
@@ -179,7 +179,7 @@ class MmcifCheckRunner(SchemaCheckRunner):
 
         Returns:
             A CheckReport with source=file.file_id: a FATAL issue if the file
-            cannot be read, an INFO issue if the checks cannot run (no gemmi,
+            cannot be read, a WARNING issue if the checks cannot run (no gemmi,
             or a schema is not available), and otherwise one issue per finding.
         """
         if file.file_type != FileType.MMCIF_COORD:
@@ -253,7 +253,7 @@ class MmcifCheckRunner(SchemaCheckRunner):
 
     @staticmethod
     def _skipped(file: LocalFile, code: str, message: str) -> CheckReport:
-        return CheckReport(source=file.file_id, issues=[CheckIssue(CheckSeverity.INFO, code, message)])
+        return CheckReport(source=file.file_id, issues=[CheckIssue(CheckSeverity.WARNING, code, message)])
 
     def check_mmcif_category(self, file: LocalFile, category: str) -> CheckReport:
         """Check that file's mmCIF content contains the given category.

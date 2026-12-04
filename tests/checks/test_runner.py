@@ -1,4 +1,5 @@
 import json
+import sys
 
 import pytest
 
@@ -114,11 +115,20 @@ def test_em_fails_without_subtype(runner_with_files_schema: CheckRunner):
     assert report.ok is False
 
 
-def test_check_mmcif_file_returns_info_when_no_schema(runner_no_schema: CheckRunner):
+def test_check_mmcif_file_returns_warning_when_no_schema(runner_no_schema: CheckRunner):
     file = LocalFile("f1", "s1", "/tmp/model.cif", FileType.MMCIF_COORD)
     report = runner_no_schema.check_mmcif_file(file)
     assert report.ok is True
-    assert any(i.severity == CheckSeverity.INFO for i in report.issues)
+    assert [i.code for i in report.warnings()] == ["SCHEMA_UNAVAILABLE"]
+
+
+def test_check_mmcif_file_returns_warning_without_gemmi(runner_no_schema: CheckRunner, monkeypatch):
+    # A None entry in sys.modules makes the import fail, as if gemmi were not installed.
+    monkeypatch.setitem(sys.modules, "onedep_lib.checks.crosscheck.checks", None)
+    file = LocalFile("f1", "s1", "/tmp/model.cif", FileType.MMCIF_COORD)
+    report = runner_no_schema.check_mmcif_file(file)
+    assert report.ok is True
+    assert [i.code for i in report.warnings()] == ["GEMMI_UNAVAILABLE"]
 
 
 def test_check_mmcif_category_returns_info_when_no_schema(runner_no_schema: CheckRunner):
