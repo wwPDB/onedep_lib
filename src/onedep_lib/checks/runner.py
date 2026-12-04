@@ -183,7 +183,7 @@ class MmcifCheckRunner(SchemaCheckRunner):
             or a schema is not available), and otherwise one issue per finding.
         """
         if file.file_type != FileType.MMCIF_COORD:
-            raise ValueError(f"Cannot validate file type {file.file_type}")
+            return self._skipped(file, "FILE_TYPE_ERROR", f"cannot validate file type {file.file_type}")
         try:
             from onedep_lib.checks.crosscheck.checks import Context, CrossChecker
         except ImportError:
