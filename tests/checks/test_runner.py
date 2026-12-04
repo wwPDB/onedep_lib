@@ -41,13 +41,13 @@ def runner_with_files_schema() -> CheckRunner:
             **{f"{name}.json": _load_subschema(name) for name in CheckRunner.subschemas},
         }
     )
-    return CheckRunner(schema_provider=provider)
+    return CheckRunner(json_schema_provider=provider)
 
 
 @pytest.fixture
 def runner_no_schema() -> CheckRunner:
     provider = StubSchemaProvider({})
-    return CheckRunner(schema_provider=provider)
+    return CheckRunner(json_schema_provider=provider, cif_schema_provider=provider)
 
 
 def _make_file(file_type: FileType) -> LocalFile:

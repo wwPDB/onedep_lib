@@ -182,6 +182,8 @@ class MmcifCheckRunner(SchemaCheckRunner):
             cannot be read, an INFO issue if the checks cannot run (no gemmi,
             or a schema is not available), and otherwise one issue per finding.
         """
+        if file.file_type != FileType.MMCIF_COORD:
+            raise ValueError(f"Cannot validate file type {file.file_type}")
         try:
             from onedep_lib.checks.crosscheck.checks import Context, CrossChecker
         except ImportError:
@@ -315,13 +317,24 @@ class CheckRunner:
 
     subschemas = JsonCheckRunner.subschemas
 
-    def __init__(self, schema_provider: SchemaProvider, cif_schema_provider: SchemaProvider | None = None) -> None:
+    def __init__(
+        self,
+        json_schema_provider: SchemaProvider,
+        cif_schema_provider: SchemaProvider | None = None,
+        deposition_checks: bool = False,
+    ) -> None:
         """
-        schema_provider provides the JSON schemas; cif_schema_provider the mmCIF
-        dictionary and data rules (default: schema_provider).
+        json_schema_provider provides the JSON schemas; cif_schema_provider the mmCIF
+        dictionary and data rules (default: the bundled schemas/cif folder).
+        deposition_checks turns on gemmi's extra dictionary checks for deposition.
         """
-        self.json = JsonCheckRunner(schema_provider)
-        self.mmcif = MmcifCheckRunner(cif_schema_provider or schema_provider)
+        if cif_schema_provider is None:
+            from onedep_lib.config import DepositConfig
+            from onedep_lib.schemas.local import LocalSchemaProvider
+
+            cif_schema_provider = LocalSchemaProvider(DepositConfig().local_cif_cache_dir)
+        self.json = JsonCheckRunner(json_schema_provider)
+        self.mmcif = MmcifCheckRunner(cif_schema_provider, deposition_checks=deposition_checks)
 
     def check_required_files(
         self,

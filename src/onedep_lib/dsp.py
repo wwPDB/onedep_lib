@@ -92,13 +92,24 @@ def _config_for_hostname(config: DepositConfig, hostname: str) -> DepositConfig:
 
 
 def _default_check_runner(config: DepositConfig) -> CheckRunner:
-    """JSON schemas from the bundled folder or the schema service; mmCIF schemas from the bundled cif folder."""
+    """
+    The runner behind every Deposition check method.
+
+    JSON schemas (required files) come from the bundled folder or the schema
+    service (fetch_local_schema); the mmCIF schemas (PDBx/mmCIF dictionary and
+    data rules) always come from the bundled cif folder (local_cif_cache_dir).
+    """
     json_provider = (
         LocalSchemaProvider(config.local_json_cache_dir)
         if config.fetch_local_schema
         else RemoteSchemaProvider(config.schema_base_url, config.schema_cache_dir)
     )
-    return CheckRunner(json_provider, LocalSchemaProvider(config.local_cif_cache_dir))
+    cif_provider = LocalSchemaProvider(config.local_cif_cache_dir)
+    return CheckRunner(
+        json_provider,
+        cif_provider,
+        deposition_checks=config.mmcif_deposition_checks,
+    )
 
 
 def deposit_init(
@@ -297,7 +308,14 @@ class Deposition:
         return self._check_runner.check_required_files(files, self._session.experiment_type, self._session.em_subtype)
 
     def check_mmcif_file(self, file_id: str) -> CheckReport:
-        """Check that the file identified by file_id is a valid mmCIF."""
+        """Check the mmCIF file identified by file_id.
+
+        The file must be readable mmCIF (otherwise a FATAL MMCIF_UNREADABLE
+        issue). It is then validated against the PDBx/mmCIF dictionary
+        (DICTIONARY.* issues) and the data rules in the deposition context
+        (CROSSCHECK.<rule id> issues), each issue with its CifLocation. Without
+        gemmi (onedep_lib[gemmi]) the check is skipped with an INFO issue.
+        """
         file = self._store.get_file(file_id)
         return self._check_runner.check_mmcif_file(file)
 

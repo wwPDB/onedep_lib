@@ -53,7 +53,7 @@ def test_full_session_create_add_check(tmp_path: Path, httpserver, files_schema:
     store.add_file(f2)
 
     provider = RemoteSchemaProvider(httpserver.url_for("/"), cache_dir=tmp_path / "schemas")
-    runner = CheckRunner(schema_provider=provider)
+    runner = CheckRunner(json_schema_provider=provider)
 
     files = store.get_all_files()
     loaded = store.get_session()

@@ -66,7 +66,10 @@ class DepositConfig:
             of fetching them from schema_base_url.
         local_json_cache_dir: Directory containing the bundled local JSON schemas.
         local_cif_cache_dir: Directory containing the bundled local mmCIF schemas
-            (PDBx/mmCIF dictionary and data rules).
+            (PDBx/mmCIF dictionary and data rules). mmCIF schemas are always read
+            from here, also when fetch_local_schema is False.
+        mmcif_deposition_checks: Whether the mmCIF dictionary check also runs
+            gemmi's extra checks for PDB deposition.
         schema_base_url: Base URL to fetch remote JSON schemas from.
         schema_cache_dir: Local directory used to cache remote JSON schemas.
         session_dir: Local directory used to store deposition session state.
@@ -82,6 +85,7 @@ class DepositConfig:
     fetch_local_schema: bool = True
     local_json_cache_dir: Path = field(default_factory=lambda: Path(__file__).parent / "schemas" / "json")
     local_cif_cache_dir: Path = field(default_factory=lambda: Path(__file__).parent / "schemas" / "cif")
+    mmcif_deposition_checks: bool = False
     schema_base_url: str = "https://schemas.wwpdb.org/nextdep"
     schema_cache_dir: Path = field(default_factory=lambda: Path.home() / ".onedep" / "schemas")
     session_dir: Path = field(default_factory=lambda: Path.home() / ".onedep" / "sessions")
