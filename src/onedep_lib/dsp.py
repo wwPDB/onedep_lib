@@ -4,7 +4,7 @@ import hashlib
 import os
 import typing
 import uuid
-from dataclasses import fields
+from dataclasses import fields, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -15,7 +15,7 @@ from onedep_lib.auths.token import TokenStore
 from onedep_lib.checks.report import CheckReport
 from onedep_lib.checks.runner import CheckRunner
 from onedep_lib.checks.types import CheckRunner as CheckRunnerProtocol
-from onedep_lib.config import DepositConfig
+from onedep_lib.config import DepositConfig, _hostname_to_fqdn_key
 from onedep_lib.enums import Country, EMSubType, ExperimentType, FileType
 from onedep_lib.schemas.local import LocalSchemaProvider
 from onedep_lib.schemas.remote import RemoteSchemaProvider
@@ -83,6 +83,18 @@ def _load_config_without_token_env(**overrides) -> DepositConfig:
 
 
 def _config_for_hostname(config: DepositConfig, hostname: str) -> DepositConfig:
+    """Return a config for ``hostname``, keeping ``config``'s tokens only for its own host.
+
+    When ``hostname`` is the host ``config`` already points at (compared by the
+    FQDN key TokenStore uses), the caller's tokens -- including any from
+    ``ONEDEP_ACCESS_TOKEN``/``ONEDEP_REFRESH_TOKEN`` -- are kept. For any other
+    host the config is reloaded without the token environment variables, so a
+    key meant for one site is never sent to another; tokens then come from
+    that host's ``[auths.<fqdn>]`` section of the config file.
+    """
+    target_key = _hostname_to_fqdn_key(hostname)
+    if target_key is not None and target_key == _hostname_to_fqdn_key(config.hostname):
+        return replace(config, hostname=hostname)
     overrides = {
         field.name: getattr(config, field.name)
         for field in fields(DepositConfig)
