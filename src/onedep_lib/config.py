@@ -69,7 +69,8 @@ class DepositConfig:
             (PDBx/mmCIF dictionary and data rules). mmCIF schemas are always read
             from here, also when fetch_local_schema is False.
         mmcif_deposition_checks: Whether the mmCIF dictionary check also runs
-            gemmi's extra checks for PDB deposition.
+            gemmi's extra checks for PDB deposition (e.g. stricter enumerations).
+            The items mandatory for deposition are checked either way.
         schema_base_url: Base URL to fetch remote JSON schemas from.
         schema_cache_dir: Local directory used to cache remote JSON schemas.
         session_dir: Local directory used to store deposition session state.

@@ -31,6 +31,11 @@ def add_arguments(parser: argparse.ArgumentParser, shared: bool = True) -> None:
         help="also run gemmi's checks for PDB deposition (e.g. stricter enumerations and ranges)",
     )
     group.add_argument(
+        "--skip-deposition-mandatory",
+        action="store_true",
+        help="do not check the items the dictionary marks as mandatory for deposition (missing, or without a value)",
+    )
+    group.add_argument(
         "--dictionary-warnings",
         action="store_true",
         help="print problems gemmi found in the dictionary itself to stderr",
@@ -40,7 +45,7 @@ def add_arguments(parser: argparse.ArgumentParser, shared: bool = True) -> None:
 def load(args: argparse.Namespace) -> DictionaryValidator:
     """Read the dictionary once; CommandError if it cannot be read."""
     try:
-        validator = DictionaryValidator(args.dictionary, args.deposition_checks)
+        validator = DictionaryValidator(args.dictionary, args.deposition_checks, not args.skip_deposition_mandatory)
     except Exception as exc:  # noqa: BLE001 - report any dictionary failure and stop
         raise CommandError(f"Cannot read the dictionary {args.dictionary}: {exc}") from exc
     if args.dictionary_warnings:

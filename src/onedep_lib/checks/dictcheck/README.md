@@ -21,6 +21,7 @@ verdict, i.e. whether the problem makes `Ddl.validate_cif()` fail:
 | `range` | error | `value out of expected range: 129.622` |
 | `internal_use` | error | `_pdbx_database_status.date_coordinates is for pdb internal use` |
 | `mandatory` | warning | `missing mandatory tag: _cell.entry_id` |
+| `mandatory_value` | warning | `no value for mandatory tag: _citation.title (?)` |
 | `category_key` | warning | `missing category key: _cell.entry_id` |
 | `duplicate_key` | warning | `category atom_type has 1 duplicated key` |
 | `parent` | warning | `1 missing parent(s) of _atom_site.label_asym_id in _struct_asym.id` |
@@ -29,7 +30,9 @@ verdict, i.e. whether the problem makes `Ddl.validate_cif()` fail:
 
 When gemmi gives a line but no item (e.g. for type errors), the item at that
 line is used; when it names an item but no line, the item's line in the file
-is used. The full message (e.g. the list of allowed values) is in `detail`.
+is used; for an item that is not in the file, the line of its category. The
+full message (e.g. the list of allowed values) is in `detail`, and `row` is
+the 1-based loop row of a `mandatory_value` finding in a loop.
 
 ## Notes
 
@@ -43,7 +46,17 @@ is used. The full message (e.g. the list of allowed values) is in `detail`.
   `--deposition-checks` it reports every wrapped polymer sequence as not
   matching it; those findings are dropped, since the value was not really
   checked.
-- `--deposition-checks` turns on gemmi's extra checks for PDB deposition
+- The items the dictionary marks as mandatory for deposition
+  (`_pdbx_item.mandatory_code yes`; see `mandatory.py`) are always checked,
+  unless `--skip-deposition-mandatory` is given:
+  - gemmi only enforces `_item.mandatory_code`, so those items are made
+    mandatory in the dictionary before gemmi reads it, and gemmi reports one
+    that is missing from a category the file has (`mandatory`);
+  - gemmi only checks that a mandatory tag is present, so each of their
+    values that is `?`, `.` or blank is reported as `mandatory_value`.
+  The same items may also be checked by a data rule (e.g. R134 for the EM
+  defocus values), and are then reported by both checks.
+- `--deposition-checks` turns on gemmi's own extra checks for PDB deposition
   (e.g. stricter enumerations such as `_em_imaging.microscope_model`).
 
 ## Command line

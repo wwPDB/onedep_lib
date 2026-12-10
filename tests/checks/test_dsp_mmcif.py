@@ -85,3 +85,16 @@ def test_deposition_checks_from_config(tmp_path):
             report = dep.check_mmcif_file(dep.add_file(_file(tmp_path, text), FileType.MMCIF_COORD))
         microscope = [i for i in report.issues if i.location.item == "_em_imaging.microscope_model"]
         assert bool(microscope) is enabled
+
+
+def test_items_mandatory_for_deposition_with_the_default_config(tmp_path):
+    # mmcif_deposition_checks is off by default; the deposition-mandatory items are checked anyway.
+    text = VALID + "_pdbx_database_status.entry_id TEST\n_pdbx_database_status.status_code PROC\n"
+    text += "_citation.id primary\n_citation.title ?\n"
+    with _deposit(tmp_path) as dep:
+        report = dep.check_mmcif_file(dep.add_file(_file(tmp_path, text), FileType.MMCIF_COORD))
+    issues = {(i.code, i.location.item) for i in report.issues}
+    assert ("DICTIONARY.MANDATORY", "_pdbx_database_status.dep_release_code_coordinates") in issues
+    assert ("DICTIONARY.MANDATORY_VALUE", "_citation.title") in issues
+    # Warnings only: the report is still ok.
+    assert report.ok is True

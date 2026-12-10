@@ -10,6 +10,11 @@ from onedep_lib.checks.__main__ import main as mmcif_check  # noqa: E402
 from onedep_lib.checks.crosscheck import DEFAULT_DICTIONARY_PATH  # noqa: E402
 from onedep_lib.checks.dictcheck import DictionaryValidator  # noqa: E402
 from onedep_lib.checks.dictcheck.__main__ import main as dictcheck  # noqa: E402
+from onedep_lib.checks.dictcheck.mandatory import (  # noqa: E402
+    apply_pdbx_mandatory,
+    deposition_mandatory_items,
+    is_unfilled,
+)
 
 BAD = """data_test
 _entry.id TEST
@@ -45,7 +50,9 @@ def _write(tmp_path, text, name="entry.cif"):
 
 
 def test_findings_kinds_severities_and_locations(validator):
-    findings = {f.kind: f for f in validator.validate(cif.read_string(BAD))}
+    findings: dict = {}
+    for finding in validator.validate(cif.read_string(BAD)):
+        findings.setdefault(finding.kind, finding)  # the first finding of each kind
     assert set(findings) == {"enumeration", "type", "unknown_tag", "mandatory", "category_key", "duplicate_key"}
     # Bad values make gemmi's validation fail: errors. Structural problems are warnings.
     assert {k for k, f in findings.items() if f.severity == "error"} == {"enumeration", "type"}
@@ -96,6 +103,69 @@ QISFVKSHFS
     assert not any("sequence_dep" in f.message for f in validator.validate(cif.read_string(text)))
 
 
+DEPOSITION = """data_test
+_entry.id TEST
+_pdbx_database_status.entry_id TEST
+_pdbx_database_status.status_code PROC
+loop_
+_citation.id
+_citation.title
+primary 'A real title'
+2 ?
+3 '?'
+_diffrn.id 1
+_diffrn.crystal_id 1
+_diffrn.ambient_temp .
+_diffrn.pdbx_serial_crystal_experiment N
+_em_helical_entity.id 1
+_em_helical_entity.image_processing_id 1
+_em_helical_entity.angular_rotation_per_subunit 30
+_em_helical_entity.axial_symmetry C1
+"""
+
+
+def _mandatory(findings):
+    return sorted((f.kind, f.item, f.line, f.row) for f in findings if f.kind.startswith("mandatory"))
+
+
+def test_items_mandatory_for_deposition(validator):
+    # Without the deposition-mandatory checks, only _item.mandatory_code counts, and none of those items is missing.
+    without = DictionaryValidator(deposition_mandatory=False)
+    assert _mandatory(without.validate(cif.read_string(DEPOSITION))) == []
+    # They are on by default, separately from gemmi's own deposition checks.
+    findings = validator.validate(cif.read_string(DEPOSITION))
+    assert _mandatory(findings) == [
+        # Mandatory for deposition (_pdbx_item.mandatory_code yes) but missing: reported at the category's line.
+        # axial_rise_per_subunit counts although its _pdbx_item.name names angular_rotation_per_subunit.
+        ("mandatory", "_em_helical_entity.axial_rise_per_subunit", 15, None),
+        ("mandatory", "_pdbx_database_status.dep_release_code_coordinates", 3, None),
+        ("mandatory", "_pdbx_database_status.dep_release_code_sequence", 3, None),
+        # Present, but ? (quoted or not) or '.': one finding per value, with its loop row.
+        ("mandatory_value", "_citation.title", 5, 2),
+        ("mandatory_value", "_citation.title", 5, 3),
+        ("mandatory_value", "_diffrn.ambient_temp", 13, None),
+    ]
+    assert {f.severity for f in findings if f.kind.startswith("mandatory")} == {"warning"}
+    assert str(next(f for f in findings if f.row == 3)).startswith("WARNING: _citation.title (line 5, row 3)")
+
+
+def test_deposition_mandatory_items_in_the_dictionary():
+    dictionary = cif.read(str(DEFAULT_DICTIONARY_PATH))
+    items = deposition_mandatory_items(dictionary)
+    changed = apply_pdbx_mandatory(dictionary)
+    # Items that are already _item.mandatory_code yes are not changed.
+    assert set(changed) < set(items)
+    assert "_em_helical_entity.axial_rise_per_subunit" in changed
+    # _refine_ls_restr.type is a frame with an _item loop and _pdbx_item.mandatory_code no.
+    assert not {"_refine_ls_restr.type", "_refine_ls_restr_type.type"} & set(items)
+    assert apply_pdbx_mandatory(dictionary) == []
+
+
+def test_unfilled_values():
+    assert all(is_unfilled(v) for v in ("?", ".", "'?'", "'.'", "''", "' '"))
+    assert not any(is_unfilled(v) for v in ("0", "N", "'?x'"))
+
+
 def test_dictcheck_command(tmp_path, capsys):
     bad, good = _write(tmp_path, BAD, "bad.cif"), _write(tmp_path, VALID, "good.cif")
     assert dictcheck([str(good)]) == 0
@@ -107,11 +177,16 @@ def test_dictcheck_command(tmp_path, capsys):
 
 def test_mmcif_check_runs_both_checks(tmp_path, capsys):
     duplicate = _write(tmp_path, "data_test\n_entry.id TEST\nloop_\n_entity.id\n_entity.type\n1 polymer\n1 polymer\n")
+    # The entity category also lacks items mandatory for deposition, checked by default.
     assert mmcif_check([str(duplicate), "--json"]) == 1
+    ids = [f["rule_id"] for f in json.loads(capsys.readouterr().out)[str(duplicate)]]
+    assert "dictionary:mandatory" in ids
+
+    assert mmcif_check([str(duplicate), "--json", "--skip-deposition-mandatory"]) == 1
     ids = [f["rule_id"] for f in json.loads(capsys.readouterr().out)[str(duplicate)]]
     assert ids == ["dictionary:duplicate_key", "R018", "R018"]
 
-    assert mmcif_check([str(duplicate), "--json", "--skip-crosschecks"]) == 0
+    assert mmcif_check([str(duplicate), "--json", "--skip-crosschecks", "--skip-deposition-mandatory"]) == 0
     assert [f["rule_id"] for f in json.loads(capsys.readouterr().out)[str(duplicate)]] == ["dictionary:duplicate_key"]
 
     assert mmcif_check([str(duplicate), "--json", "--skip-dictionary"]) == 1

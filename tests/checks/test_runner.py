@@ -175,6 +175,18 @@ def test_check_mmcif_file_runs_dictionary_and_crosschecks(runner_with_cif_schema
     assert all(i.location.data_block == "test" for i in report.issues)
 
 
+def test_check_mmcif_file_checks_items_mandatory_for_deposition(runner_with_cif_schemas: CheckRunner, tmp_path):
+    pytest.importorskip("gemmi")
+    # Without deposition_checks: the deposition-mandatory items are always checked.
+    file = _mmcif(tmp_path, "data_test\n_entry.id TEST\nloop_\n_citation.id\n_citation.title\nprimary ?\n")
+    issues = [
+        i for i in runner_with_cif_schemas.check_mmcif_file(file).issues if i.code == "DICTIONARY.MANDATORY_VALUE"
+    ]
+    assert [(i.severity, i.location.item, i.location.line, i.location.row) for i in issues] == [
+        (CheckSeverity.WARNING, "_citation.title", 3, 1)
+    ]
+
+
 def test_check_mmcif_file_reports_unreadable_file(runner_with_cif_schemas: CheckRunner, tmp_path):
     pytest.importorskip("gemmi")
     report = runner_with_cif_schemas.check_mmcif_file(_mmcif(tmp_path, "data_test\n_entry.id\n"))

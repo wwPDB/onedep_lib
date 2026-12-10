@@ -163,7 +163,8 @@ class MmcifCheckRunner(SchemaCheckRunner):
     ) -> None:
         """
         context is the data-rule evaluation context (deposition or archive);
-        deposition_checks turns on gemmi's extra dictionary checks for deposition.
+        deposition_checks turns on gemmi's extra dictionary checks for deposition. The items
+        the dictionary marks as mandatory for deposition are always checked.
         """
         super().__init__(schema_provider=schema_provider)
         self._context = context
@@ -207,7 +208,7 @@ class MmcifCheckRunner(SchemaCheckRunner):
                 severity=_SEVERITIES[f.severity],
                 code=f"DICTIONARY.{f.kind.upper()}",
                 message=f.message,
-                location=_location(f.block, f.item, f.line),
+                location=_location(f.block, f.item, f.line, f.row),
             )
             for f in validator.validate(document)
         ]
@@ -326,7 +327,8 @@ class CheckRunner:
         """
         json_schema_provider provides the JSON schemas; cif_schema_provider the mmCIF
         dictionary and data rules (default: the bundled schemas/cif folder).
-        deposition_checks turns on gemmi's extra dictionary checks for deposition.
+        deposition_checks turns on gemmi's extra dictionary checks for deposition. The items
+        the dictionary marks as mandatory for deposition are always checked.
         """
         if cif_schema_provider is None:
             from onedep_lib.config import DepositConfig

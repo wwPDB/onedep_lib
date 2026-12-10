@@ -15,6 +15,13 @@ PDB internal use) are errors; kinds it only reports (missing mandatory items
 and category keys, duplicate keys, missing parents, unknown tags) are
 warnings.
 
+The items the dictionary marks as mandatory for PDB deposition
+(_pdbx_item.mandatory_code yes) are also checked, unless deposition_mandatory
+is False (see mandatory.py): gemmi reports them when missing (kind mandatory),
+and each of their values that is ?, . or blank is reported as kind
+mandatory_value, a warning. This is separate from deposition_checks, gemmi's
+own stricter checks for deposition, which are off by default.
+
 Notes:
 - Ddl.read_ddl() empties the document it is given, so a DictionaryValidator
   reads the dictionary once and is then reused for any number of files.
@@ -34,6 +41,7 @@ from typing import cast
 from gemmi import cif
 
 from onedep_lib.checks.crosscheck.dictionary import DEFAULT_DICTIONARY_PATH
+from onedep_lib.checks.dictcheck.mandatory import apply_pdbx_mandatory, deposition_mandatory_items, unfilled_values
 
 # Logger thresholds: validation problems are logged at level 5 or below,
 # notes about the dictionary and about category contexts at level 6.
@@ -70,12 +78,13 @@ _UNPARSABLE_TYPE = re.compile(r"can't parse regex for '([^']+)'")
 @dataclass
 class DictionaryFinding:
     severity: str  # "error" or "warning"
-    kind: str  # e.g. enumeration, type, range, mandatory, unknown_tag, parent; "other" if not recognised
+    kind: str  # e.g. enumeration, type, range, mandatory, mandatory_value, unknown_tag, parent; "other" if unknown
     message: str  # first line of gemmi's message, with long values shortened
     item: str | None = None  # full item name, or a category name, when known
     line: int | None = None
     block: str | None = None
     detail: str | None = None  # the rest of gemmi's message (e.g. the allowed values)
+    row: int | None = None  # 1-based loop row, for a finding about one value in a loop
 
     @property
     def rule_id(self) -> str:
@@ -86,6 +95,8 @@ class DictionaryFinding:
 
     def __str__(self) -> str:
         where = f"line {self.line}" if self.line else "line ?"
+        if self.row:
+            where += f", row {self.row}"
         return f"{self.severity.upper()}: {self.item or self.block or '?'} ({where}) [{self.rule_id}]\n  {self.message}"
 
 
@@ -130,15 +141,26 @@ class _BlockIndex:
 class DictionaryValidator:
     """gemmi's DDL2 validation against one dictionary, read once and reused for many documents."""
 
-    def __init__(self, dictionary: Path | cif.Document | None = None, deposition_checks: bool = False):
+    def __init__(
+        self,
+        dictionary: Path | cif.Document | None = None,
+        deposition_checks: bool = False,
+        deposition_mandatory: bool = True,
+    ):
         """
         dictionary is the dictionary file (default: the packaged mmcif_pdbx_v50.dic)
         or a document already parsed by gemmi, which reading empties.
         deposition_checks turns on gemmi's extra checks for PDB deposition.
+        deposition_mandatory checks the items mandatory for deposition (missing, or without a value).
         """
         document = (
             dictionary if isinstance(dictionary, cif.Document) else cif.read(str(dictionary or DEFAULT_DICTIONARY_PATH))
         )
+        # Before read_ddl, which empties the document.
+        self._mandatory_items: list[str] = []
+        if deposition_mandatory:
+            self._mandatory_items = deposition_mandatory_items(document)
+            apply_pdbx_mandatory(document)
         self.load_messages: list[str] = []
         self._messages: list[str] = []
         self._ddl = cif.Ddl(logger=(self.load_messages.append, _LOAD_LEVEL))
@@ -159,6 +181,19 @@ class DictionaryValidator:
             finding = self._finding(raw, indexes)
             if finding is not None:
                 findings.append(finding)
+        for block in document:
+            for item, row, value in unfilled_values(block, self._mandatory_items):
+                findings.append(
+                    DictionaryFinding(
+                        "warning",
+                        "mandatory_value",
+                        f"no value for mandatory tag: {item} ({value})",
+                        item,
+                        indexes[block.name].lines.get(item.lower()),
+                        block.name,
+                        row=row,
+                    )
+                )
         return findings
 
     def _finding(self, raw: str, indexes: dict[str, _BlockIndex]) -> DictionaryFinding | None:
@@ -187,7 +222,8 @@ class DictionaryValidator:
             if item is None and line is not None:
                 item = index.item_at(line)
             elif item is not None and line is None:
-                line = index.lines.get(item.lower())
+                # An item that is not in the file (e.g. a missing mandatory tag): the line of its category.
+                line = index.lines.get(item.lower()) or index.lines.get(item[1:].split(".", 1)[0].lower())
         severity = "error" if kind in ERROR_KINDS else "warning"
         return DictionaryFinding(severity, kind, message, item, line, block, detail.strip() or None)
 
@@ -197,7 +233,8 @@ def validate(
     dictionary: Path | cif.Document | None = None,
     deposition_checks: bool = False,
     lenient: bool = False,
+    deposition_mandatory: bool = True,
 ) -> list[DictionaryFinding]:
     """Validate an mmCIF file against the dictionary (the packaged v50 by default)."""
     document = cif.read_file(str(path), check_level=0) if lenient else cif.read(str(path))
-    return DictionaryValidator(dictionary, deposition_checks).validate(document)
+    return DictionaryValidator(dictionary, deposition_checks, deposition_mandatory).validate(document)
