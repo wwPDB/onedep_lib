@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import os
+import typing
 import uuid
-from dataclasses import fields
+from dataclasses import fields, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from onedep_lib.auths.token import TokenStore
 from onedep_lib.checks.report import CheckReport
 from onedep_lib.checks.runner import CheckRunner
 from onedep_lib.checks.types import CheckRunner as CheckRunnerProtocol
-from onedep_lib.config import DepositConfig
+from onedep_lib.config import DepositConfig, _hostname_to_fqdn_key
 from onedep_lib.enums import Country, EMSubType, ExperimentType, FileType
 from onedep_lib.schemas.local import LocalSchemaProvider
 from onedep_lib.schemas.remote import RemoteSchemaProvider
@@ -82,6 +83,18 @@ def _load_config_without_token_env(**overrides) -> DepositConfig:
 
 
 def _config_for_hostname(config: DepositConfig, hostname: str) -> DepositConfig:
+    """Return a config for ``hostname``, keeping ``config``'s tokens only for its own host.
+
+    When ``hostname`` is the host ``config`` already points at (compared by the
+    FQDN key TokenStore uses), the caller's tokens -- including any from
+    ``ONEDEP_ACCESS_TOKEN``/``ONEDEP_REFRESH_TOKEN`` -- are kept. For any other
+    host the config is reloaded without the token environment variables, so a
+    key meant for one site is never sent to another; tokens then come from
+    that host's ``[auths.<fqdn>]`` section of the config file.
+    """
+    target_key = _hostname_to_fqdn_key(hostname)
+    if target_key is not None and target_key == _hostname_to_fqdn_key(config.hostname):
+        return replace(config, hostname=hostname)
     overrides = {
         field.name: getattr(config, field.name)
         for field in fields(DepositConfig)
@@ -102,6 +115,8 @@ def deposit_init(
     _base_dir: Path | None = None,
     _api_client: ApiClient | None = None,
     _check_runner: CheckRunnerProtocol | None = None,
+    refinement_software_name: str | None = None,
+    refinement_software_version: str | None = None
 ) -> Deposition:
     """Create a new local deposition session.
 
@@ -116,6 +131,8 @@ def deposit_init(
         _base_dir: Override session storage directory (for testing only).
         _api_client: Override API client (for testing only).
         _check_runner: Override check runner (for testing only).
+        refinement_software_name: Name of deposition software (e.g. CCP4).
+        refinement_software_version: Version of deposition software (e.g. 1.0.0).
 
     Returns:
         A Deposition object representing the local session.
@@ -123,7 +140,12 @@ def deposit_init(
     session_id = str(uuid.uuid4())
     base_dir = _base_dir or config.session_dir
     store: SessionStore = JsonSessionStore(session_id, base_dir=base_dir)
-    api_client: ApiClient = _api_client or HttpApiClient(config, auth_provider=TokenStore(config))
+    api_client: ApiClient = _api_client or HttpApiClient(
+        config,
+        auth_provider=TokenStore(config),
+        software_name=refinement_software_name,
+        software_version=refinement_software_version,
+    )
     check_runner: CheckRunnerProtocol = _check_runner or CheckRunner(
         LocalSchemaProvider(config.local_schema_cache_dir)
         if config.fetch_local_schema
@@ -138,6 +160,8 @@ def deposit_init(
         created_at=datetime.now(tz=timezone.utc),
         em_subtype=em_subtype,
         coordinates=coordinates,
+        software_name=refinement_software_name,
+        software_version=refinement_software_version
     )
     store.create_session(session)
     return Deposition(store=store, api_client=api_client, check_runner=check_runner)
@@ -169,7 +193,12 @@ def deposit_resume(
     store: SessionStore = JsonSessionStore(session_id, base_dir=base_dir)
     session = store.get_session()  # raises KeyError if not found
     client_config = _config_for_hostname(config, session.site_base_url) if session.site_base_url else config
-    api_client: ApiClient = _api_client or HttpApiClient(client_config, auth_provider=TokenStore(client_config))
+    api_client: ApiClient = _api_client or HttpApiClient(
+        client_config,
+        auth_provider=TokenStore(client_config),
+        software_name=session.software_name,
+        software_version=session.software_version,
+    )
     check_runner: CheckRunnerProtocol = _check_runner or CheckRunner(
         LocalSchemaProvider(config.local_schema_cache_dir)
         if config.fetch_local_schema

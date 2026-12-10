@@ -13,6 +13,7 @@ from urllib.parse import urlsplit, urlunsplit
 import requests
 import urllib3
 
+from onedep_lib._http_errors import error_arguments
 from onedep_lib.apis.deposit.models import (
     DepositedFile,
     DepositError,
@@ -35,16 +36,15 @@ def _package_version() -> str:
         return "unknown"
 
 
-def _user_agent() -> str:
-    """Track provenance of depositions with request headers."""
-    return (
-        f"onedep_lib/{_package_version()} "
-        f"python-requests/{requests.__version__} "
-        f"(Python/{platform.python_version()}; {platform.system()}/{platform.release()})"
-    )
+def _user_agent(software_name: str | None = None, software_version: str | None = None) -> str:
+    """Track provenance of depositions with request headers.
 
-
-_USER_AGENT = _user_agent()
+    Built per client rather than at import time so that values supplied after
+    the module is imported (e.g. via deposit_init) are picked up.
+    """
+    software_name = software_name or os.getenv("onedep_lib_refinement_software_name", default="?")
+    software_version = software_version or os.getenv("onedep_lib_refinement_software_version", default="?")
+    return f"onedep_lib/{_package_version()}; Python/{platform.python_version()}; {software_name}/{software_version}"
 
 
 def _normalize_site_base_url(url: str) -> str:
@@ -80,6 +80,8 @@ class HttpApiClient:
         auth_provider: AuthProvider | None = None,
         ver: str = "v1",
         logger: logging.Logger | None = None,
+        software_name: str | None = None,
+        software_version: str | None = None,
     ) -> None:
         self._config = config
         self._auth_provider = auth_provider
@@ -91,7 +93,7 @@ class HttpApiClient:
             urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
         self._session = requests.Session()
         self._session.verify = config.ssl_verify
-        self._session.headers["User-Agent"] = _USER_AGENT
+        self._session.headers["User-Agent"] = _user_agent(software_name, software_version)
 
     @property
     def site_base_url(self) -> str:
@@ -149,12 +151,12 @@ class HttpApiClient:
         if response.status_code == 204:
             return {}
         if not (200 <= response.status_code <= 299):
-            self._logger.error("status=%s reason=%s", response.status_code, response.reason)
-            raise ApiError(response.reason, response.status_code)
+            self._logger.error("status=%s", response.status_code)
+            raise ApiError(status_code=response.status_code, **error_arguments(response, response.reason))
         try:
             return response.json()
         except (ValueError, JSONDecodeError) as e:
-            raise ApiError("Bad JSON in response", 502) from e
+            raise ApiError(status_code=502, **error_arguments(response, "Bad JSON in response")) from e
 
     def _do(
         self,
@@ -209,7 +211,10 @@ class HttpApiClient:
             if isinstance(data_out, dict):
                 retry_site_base_url = self._redirect_site_base_url(data_out)
                 if retry_site_base_url is not None:
-                    raise ApiError("Redirect retry returned another invalid_location", 502)
+                    raise ApiError(
+                        status_code=502,
+                        **error_arguments(response, "Redirect retry returned another invalid_location"),
+                    )
 
         return data_out
 
@@ -340,9 +345,9 @@ class HttpApiClient:
                 last_data = data_out
                 next_uploaded_bytes = data_out.get("uploadedBytes", chunk_end + 1)
                 if not isinstance(next_uploaded_bytes, int) or isinstance(next_uploaded_bytes, bool):
-                    raise ApiError("Invalid uploadedBytes in response", 502)
+                    raise ApiError(status_code=502, **error_arguments(response, "Invalid uploadedBytes in response"))
                 if not chunk_start < next_uploaded_bytes <= file_size:
-                    raise ApiError("Invalid uploadedBytes in response", 502)
+                    raise ApiError(status_code=502, **error_arguments(response, "Invalid uploadedBytes in response"))
                 uploaded_bytes = next_uploaded_bytes
                 if uploaded_bytes < file_size:
                     fp.seek(uploaded_bytes)

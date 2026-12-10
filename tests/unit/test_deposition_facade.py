@@ -137,7 +137,7 @@ refresh_token = "pdbe-refresh"
     captured = {}
 
     class CapturingClient:
-        def __init__(self, config, auth_provider):
+        def __init__(self, config, auth_provider, **kwargs):
             captured["hostname"] = config.hostname
             captured["access_token"] = config.access_token
             captured["auth_provider"] = auth_provider
@@ -159,6 +159,58 @@ refresh_token = "pdbe-refresh"
     assert captured["hostname"] == "https://deposit-pdbe.wwpdb.org/deposition"
     assert captured["access_token"] == "pdbe-access"
     assert captured["auth_provider"] == ("token-store", "https://deposit-pdbe.wwpdb.org/deposition")
+
+
+def test_deposit_resume_keeps_env_tokens_for_configured_host(monkeypatch, tmp_path):
+    monkeypatch.setenv("ONEDEP_ACCESS_TOKEN", "env-access")
+    monkeypatch.setenv("ONEDEP_REFRESH_TOKEN", "env-refresh")
+
+    dep = deposit_init(
+        email="test@example.com",
+        users=["0000-0001-2345-6789"],
+        country=Country.USA,
+        config=DepositConfig(session_dir=tmp_path),
+        experiment_type=ExperimentType.XRAY,
+        _base_dir=tmp_path,
+        _api_client=StubApiClient(),
+        _check_runner=StubCheckRunner(),
+    )
+    dep._store.set_remote_dep_id(
+        "D_999",
+        site_url="https://deposit-pdbe.wwpdb.org/deposition/D_999",
+        site_base_url="https://deposit-pdbe.wwpdb.org/deposition",
+    )
+    session_id = dep.session_id
+    dep.close()
+
+    # No [auths.*] entry: the keys exist only in the environment.
+    config_path = tmp_path / "config.toml"
+
+    captured = {}
+
+    class CapturingClient:
+        def __init__(self, config, auth_provider, **kwargs):
+            captured["hostname"] = config.hostname
+            captured["access_token"] = config.access_token
+            captured["refresh_token"] = config.refresh_token
+
+    monkeypatch.setattr(dsp, "HttpApiClient", CapturingClient)
+    monkeypatch.setattr(dsp, "TokenStore", lambda config: None)
+
+    deposit_resume(
+        session_id,
+        config=DepositConfig.load(
+            hostname="https://deposit-pdbe.wwpdb.org",
+            session_dir=tmp_path,
+            config_path=config_path,
+        ),
+        _base_dir=tmp_path,
+        _check_runner=StubCheckRunner(),
+    )
+
+    assert captured["hostname"] == "https://deposit-pdbe.wwpdb.org/deposition"
+    assert captured["access_token"] == "env-access"
+    assert captured["refresh_token"] == "env-refresh"
 
 
 def test_deposit_uses_client_site_base_url_fallback(tmp_path):
@@ -244,7 +296,7 @@ def test_add_nonexistent_file_raises(dep):
 
 def test_check_auth_key_returns_bool(monkeypatch):
     class StubAuthClient:
-        def __init__(self, config, auth_provider):
+        def __init__(self, config, auth_provider, **kwargs):
             self.config = config
             self.auth_provider = auth_provider
 

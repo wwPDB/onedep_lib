@@ -6,6 +6,7 @@ from urllib.parse import urljoin
 import jwt as pyjwt
 import requests
 
+from onedep_lib._http_errors import error_arguments
 from onedep_lib.config import DepositConfig, _hostname_to_fqdn_key
 from onedep_lib.exceptions import ApiError, ApiUnreachableError, AuthError, ConfigError
 
@@ -81,6 +82,10 @@ class TokenStore:
         The rotated refresh token replaces the old one; refresh token
         rotation is mandatory on every call.
 
+        A site refuses to refresh a token another site issued, so a
+        refused token is offered once to /auth/tokens/exchange. Unless that
+        returns a token pair, the refresh error is raised.
+
         Returns:
             The new access token.
 
@@ -91,7 +96,13 @@ class TokenStore:
             ApiError: If the server returns an unexpected error response.
         """
         entry = self._read_entry()
-        access_token, refresh_token = self._request_refresh(self._config.hostname, entry["refresh_token"])
+        try:
+            access_token, refresh_token = self._request_refresh(self._config.hostname, entry["refresh_token"])
+        except AuthError as refresh_error:
+            try:
+                access_token, refresh_token = self._request_exchange(self._config.hostname, entry["refresh_token"])
+            except (AuthError, ApiError) as exchange_error:
+                raise refresh_error from exchange_error
         self.store_tokens(access_token, refresh_token)
         return access_token
 
@@ -143,8 +154,12 @@ class TokenStore:
             ApiUnreachableError: If the request cannot reach the server.
             ApiError: If the server returns an unexpected error response.
         """
-        entry = self._read_entry()
+        # Throw error on missing tokens rather than bootstrap and revoke.
+        self._read_entry()
+        # Refresh if access token is missing or expired (rotating the refresh token).
         access_token = self.get_access_token()
+        # Re-read entry to pick up rotated refresh token, if any.
+        entry = self._read_entry()
         try:
             response = requests.post(
                 self._url(_REVOKE_PATH),
@@ -157,9 +172,16 @@ class TokenStore:
             raise ApiUnreachableError(f"Token revoke failed: {exc}") from exc
 
         if response.status_code in (401, 403):
-            raise AuthError("Token revoke was rejected; credentials are expired, revoked, or invalid.")
+            arguments = error_arguments(
+                response, "Token revoke was rejected; credentials are expired, revoked, or invalid."
+            )
+            message = arguments.pop("message")
+            raise AuthError(message, **arguments)
         if response.status_code != 204:
-            raise ApiError(f"Token revoke failed with status {response.status_code}", response.status_code)
+            raise ApiError(
+                status_code=response.status_code,
+                **error_arguments(response, f"Token revoke failed with status {response.status_code}"),
+            )
         self.clear_tokens()
 
     def clear_tokens(self) -> None:
@@ -226,20 +248,35 @@ class TokenStore:
             raise ApiUnreachableError(f"Token {operation} failed: {exc}") from exc
 
         if response.status_code in (401, 403):
-            raise AuthError("Refresh token is expired, revoked, or invalid; generate and paste a new token pair.")
+            arguments = error_arguments(
+                response, "Refresh token is expired, revoked, or invalid; generate and paste a new token pair."
+            )
+            message = arguments.pop("message")
+            raise AuthError(message, **arguments)
 
         try:
             response.raise_for_status()
+        except requests.HTTPError as exc:
+            raise ApiError(
+                status_code=response.status_code,
+                **error_arguments(response, f"Token {operation} failed: {exc}"),
+            ) from exc
+        try:
             body = response.json()
         except Exception as exc:
-            raise ApiError(f"Token {operation} failed: {exc}", response.status_code) from exc
+            raise ApiError(
+                status_code=response.status_code,
+                **error_arguments(response, f"Token {operation} failed: {exc}"),
+            ) from exc
 
         access_token = body.get("access_token")
         refresh_token_out = body.get("refresh_token")
         if not isinstance(access_token, str) or not isinstance(refresh_token_out, str):
             raise ApiError(
-                f"Token {operation} response missing access_token or refresh_token",
-                response.status_code,
+                status_code=response.status_code,
+                **error_arguments(
+                    response, f"Token {operation} response missing access_token or refresh_token"
+                ),
             )
         return access_token, refresh_token_out
 
