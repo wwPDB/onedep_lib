@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import os
-import typing
 import uuid
 from dataclasses import fields, replace
 from datetime import datetime, timezone
+from enum import Enum
 from pathlib import Path
 
 from onedep_lib.apis.deposit.client import HttpApiClient
@@ -22,6 +22,10 @@ from onedep_lib.schemas.remote import RemoteSchemaProvider
 from onedep_lib.session.json_store import JsonSessionStore
 from onedep_lib.session.models import LocalFile, LocalSession
 from onedep_lib.session.types import SessionStore
+
+
+class _Unset(Enum):
+    VALUE = "unset"
 
 
 def _md5_of_file(path: Path, chunk_size: int = 1 << 20) -> str:
@@ -116,7 +120,10 @@ def deposit_init(
     _api_client: ApiClient | None = None,
     _check_runner: CheckRunnerProtocol | None = None,
     refinement_software_name: str | None = None,
-    refinement_software_version: str | None = None
+    refinement_software_version: str | None = None,
+    *,
+    related_emdb: str | None = None,
+    related_bmrb: str | None = None,
 ) -> Deposition:
     """Create a new local deposition session.
 
@@ -133,6 +140,8 @@ def deposit_init(
         _check_runner: Override check runner (for testing only).
         refinement_software_name: Name of deposition software (e.g. CCP4).
         refinement_software_version: Version of deposition software (e.g. 1.0.0).
+        related_emdb: Existing EMDB accession to link when creating the deposition.
+        related_bmrb: Existing BMRB accession to link when creating the deposition.
 
     Returns:
         A Deposition object representing the local session.
@@ -161,7 +170,9 @@ def deposit_init(
         em_subtype=em_subtype,
         coordinates=coordinates,
         software_name=refinement_software_name,
-        software_version=refinement_software_version
+        software_version=refinement_software_version,
+        related_emdb=related_emdb,
+        related_bmrb=related_bmrb,
     )
     store.create_session(session)
     return Deposition(store=store, api_client=api_client, check_runner=check_runner)
@@ -255,6 +266,28 @@ class Deposition:
         self._store.update_em_params(em_subtype, coordinates)
         self._session.em_subtype = em_subtype
         self._session.coordinates = coordinates
+
+    def set_related_entries(
+        self,
+        *,
+        related_emdb: str | None | _Unset = _Unset.VALUE,
+        related_bmrb: str | None | _Unset = _Unset.VALUE,
+    ) -> None:
+        """Set existing EMDB or BMRB accessions before remote creation.
+
+        Pass None to clear an accession. Omitted arguments keep their current values.
+
+        Raises:
+            RuntimeError: If the remote deposition has already been created.
+        """
+        if self._session.remote_dep_id is not None:
+            raise RuntimeError("Related entries must be set before the remote deposition is created.")
+
+        emdb = self._session.related_emdb if isinstance(related_emdb, _Unset) else related_emdb
+        bmrb = self._session.related_bmrb if isinstance(related_bmrb, _Unset) else related_bmrb
+        self._store.update_related_entries(emdb, bmrb)
+        self._session.related_emdb = emdb
+        self._session.related_bmrb = bmrb
 
     def add_file(self, file_path: str, file_type: FileType) -> str:
         """Register a local file for this deposition.
@@ -350,6 +383,8 @@ class Deposition:
                 exp_type=self._session.experiment_type,
                 coordinates=self._session.coordinates if self._session.coordinates is not None else True,
                 subtype=self._session.em_subtype,
+                related_emdb=self._session.related_emdb,
+                related_bmrb=self._session.related_bmrb,
             )
             remote_dep = self._api_client.create_deposition(
                 email=self._session.email,

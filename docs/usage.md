@@ -136,6 +136,8 @@ with dsp.deposit_init(
 
 See [`examples/xray_deposition.py`](https://github.com/wwPDB/onedep_lib/blob/main/examples/xray_deposition.py) for a complete walkthrough including per-file checks. [`examples/em_deposition.py`](https://github.com/wwPDB/onedep_lib/blob/main/examples/em_deposition.py) shows the equivalent flow for EM depositions, including `set_em_params()` and `set_voxel_values()`.
 
+To link an existing EMDB or BMRB entry, pass its accession as `related_emdb` or `related_bmrb` to `deposit_init()`. You can also set or change an accession with `dep.set_related_entries(related_emdb="EMD-12345")` before the remote deposition is created. Passing `None` clears that accession. The local session saves these values for use when you resume.
+
 ### Resume an existing session
 
 Sessions are identified by a UUID printed at creation time (`dep.session_id`). Pass it to `deposit_resume()` to reload the full session state — registered files and remote deposition ID included.

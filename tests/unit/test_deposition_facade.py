@@ -325,6 +325,20 @@ def test_deposit_resume_restores_session(dep, tmp_path, stub_api):
     resumed.close()
 
 
+def test_set_related_entries_updates_each_accession_independently(dep, tmp_path):
+    dep.set_related_entries(related_emdb="EMD-12345")
+    dep.set_related_entries(related_bmrb="12345")
+    dep.set_related_entries(related_emdb="EMD-54321")
+    [(session, _)] = dsp.list_sessions(tmp_path)
+    assert session.related_emdb == "EMD-54321"
+    assert session.related_bmrb == "12345"
+
+    dep.set_related_entries(related_bmrb=None)
+    [(session, _)] = dsp.list_sessions(tmp_path)
+    assert session.related_emdb == "EMD-54321"
+    assert session.related_bmrb is None
+
+
 def test_context_manager(tmp_path, stub_api):
     with deposit_init(
         email="test@example.com",

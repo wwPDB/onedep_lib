@@ -32,3 +32,5 @@ class LocalSession:
     coordinates: bool | None = None
     software_name: str | None = None
     software_version: str | None = None
+    related_emdb: str | None = None
+    related_bmrb: str | None = None
