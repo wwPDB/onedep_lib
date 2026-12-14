@@ -86,6 +86,9 @@ class StubApiClient:
     def get_files(self, dep_id) -> list[DepositedFile]:
         return []
 
+    def get_upload_checks(self, dep_id) -> tuple[list[DepositError], list[DepositError]]:
+        return [], []
+
     def remove_file(self, dep_id, file_id) -> bool:
         return True
 
@@ -118,6 +121,7 @@ def test_stub_api_client_is_structurally_compatible():
         "upload_file",
         "update_metadata",
         "get_files",
+        "get_upload_checks",
         "remove_file",
         "get_status",
         "process",
