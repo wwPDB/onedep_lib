@@ -10,6 +10,7 @@ from onedep_lib.apis.deposit import client as client_module
 from onedep_lib.apis.deposit.client import HttpApiClient
 from onedep_lib.apis.deposit.models import DepositedFile, DepositError, DepositStatus, Experiment, WwPDBDeposition
 from onedep_lib.config import DepositConfig
+from onedep_lib.dsp import deposit_init, deposit_resume
 from onedep_lib.enums import Country, ExperimentType, FileType
 from onedep_lib.exceptions import ApiError, ApiUnreachableError
 
@@ -164,6 +165,60 @@ def test_create_deposition(httpserver: HTTPServer, client: HttpApiClient):
     )
     assert isinstance(dep, WwPDBDeposition)
     assert dep.dep_id == "D_800001"
+
+
+@pytest.mark.parametrize(
+    ("experiment_type", "init_accessions", "updated_accessions", "expected_accessions"),
+    [
+        (ExperimentType.EM, {"related_emdb": "EMD-12345"}, {}, {"related_emdb": "EMD-12345"}),
+        (ExperimentType.EC, {}, {"related_emdb": "EMD-12345"}, {"related_emdb": "EMD-12345"}),
+        (ExperimentType.NMR, {"related_bmrb": "12345"}, {}, {"related_bmrb": "12345"}),
+        (ExperimentType.SSNMR, {}, {"related_bmrb": "12345"}, {"related_bmrb": "12345"}),
+        (ExperimentType.XRAY, {}, {}, {}),
+    ],
+)
+def test_deposition_sends_accessions_after_resume(
+    httpserver, api_config, client, tmp_path, experiment_type, init_accessions, updated_accessions, expected_accessions
+):
+    email = "test@example.com"
+    users = ["0000-0001-2345-6789"]
+    with deposit_init(
+        email=email,
+        users=users,
+        country=Country.USA,
+        config=api_config,
+        experiment_type=experiment_type,
+        _base_dir=tmp_path,
+        _api_client=client,
+        **init_accessions,
+    ) as deposition:
+        session_id = deposition.session_id
+        if updated_accessions:
+            deposition.set_related_entries(**updated_accessions)
+
+    if experiment_type == ExperimentType.XRAY:
+        session_path = tmp_path / session_id / "session.json"
+        data = json.loads(session_path.read_text())
+        del data["session"]["related_emdb"]
+        del data["session"]["related_bmrb"]
+        session_path.write_text(json.dumps(data))
+
+    experiment = {"type": experiment_type.value, "coordinates": True, "sf_only": True, **expected_accessions}
+    httpserver.expect_oneshot_request(
+        "/api/v1/depositions/new",
+        method="POST",
+        json={"email": email, "users": users, "country": Country.USA.value, "experiments": [experiment]},
+    ).respond_with_json(_DEPOSIT_RESPONSE)
+    httpserver.expect_oneshot_request("/api/v1/depositions/D_800001/process", method="POST").respond_with_json(
+        _STATUS_RESPONSE
+    )
+
+    with deposit_resume(session_id, api_config, _base_dir=tmp_path, _api_client=client) as resumed:
+        assert resumed.deposit() == "D_800001"
+        with pytest.raises(RuntimeError, match="before the remote deposition is created"):
+            resumed.set_related_entries(related_emdb="EMD-54321")
+
+    httpserver.check_assertions()
 
 
 def test_auth_provider_sets_bearer_token_before_request(httpserver: HTTPServer, api_config):

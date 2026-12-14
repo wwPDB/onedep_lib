@@ -32,11 +32,11 @@ class JsonSessionStore:
     def json_path(self) -> Path:
         return self._json_path
 
-    def _save(self) -> None:
+    def _save(self, data: dict | None = None) -> None:
         tmp = self._json_path.with_suffix(".json.tmp")
         try:
             with tmp.open("w") as f:
-                json.dump(self._data, f, indent=2)
+                json.dump(self._data if data is None else data, f, indent=2)
             os.replace(tmp, self._json_path)
         except Exception:
             tmp.unlink(missing_ok=True)
@@ -63,6 +63,8 @@ class JsonSessionStore:
             "coordinates": session.coordinates,
             "software_name": session.software_name,
             "software_version": session.software_version,
+            "related_emdb": session.related_emdb,
+            "related_bmrb": session.related_bmrb,
         }
         self._save()
 
@@ -84,6 +86,8 @@ class JsonSessionStore:
             coordinates=session.get("coordinates"),
             software_name=session.get("software_name"),
             software_version=session.get("software_version"),
+            related_emdb=session.get("related_emdb"),
+            related_bmrb=session.get("related_bmrb"),
         )
 
     def update_experiment_type(self, experiment_type: ExperimentType) -> None:
@@ -96,6 +100,12 @@ class JsonSessionStore:
         session["em_subtype"] = em_subtype.value if em_subtype else None
         session["coordinates"] = coordinates
         self._save()
+
+    def update_related_entries(self, related_emdb: str | None, related_bmrb: str | None) -> None:
+        session = self._require_session()
+        data = {**self._data, "session": {**session, "related_emdb": related_emdb, "related_bmrb": related_bmrb}}
+        self._save(data)
+        self._data = data
 
     def set_remote_dep_id(
         self,
