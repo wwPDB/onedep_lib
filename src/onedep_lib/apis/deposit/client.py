@@ -393,6 +393,13 @@ class HttpApiClient:
             result.append(DepositedFile(**f))
         return result
 
+    def get_upload_checks(self, dep_id: str) -> tuple[list[DepositError], list[DepositError]]:
+        """Return deposition-wide upload check results as (errors, warnings)."""
+        data = self._get(f"depositions/{dep_id}/files/")
+        errors = [DepositError(**error) for error in data.get("errors", [])]
+        warnings = [DepositError(**warning) for warning in data.get("warnings", [])]
+        return errors, warnings
+
     def remove_file(self, dep_id: str, file_id: int) -> bool:
         self._delete(f"depositions/{dep_id}/files/{file_id}")
         return True

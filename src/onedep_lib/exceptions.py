@@ -24,10 +24,11 @@ class AuthError(OneDepError):
 
 
 class ApiError(OneDepError):
-    """HTTP error from the OneDep API.
+    """Failure reported by the OneDep API or its HTTP client.
 
     ``status_code`` is the status the API responded with. It is None when no
-    response was received at all -- see ApiUnreachableError.
+    response was received at all -- see ApiUnreachableError. A processing
+    refusal reported in the response body can have status code 200.
     """
 
     def __init__(

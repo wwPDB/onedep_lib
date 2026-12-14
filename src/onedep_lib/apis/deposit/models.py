@@ -46,7 +46,7 @@ class Experiment:
 class DepositError:
     code: str
     message: str
-    extras: str | None = None
+    extras: str | dict | list | None = None
 
     def __post_init__(self) -> None:
         self.code = str(self.code)

@@ -10,6 +10,7 @@ from onedep_lib.apis.deposit import client as client_module
 from onedep_lib.apis.deposit.client import HttpApiClient
 from onedep_lib.apis.deposit.models import DepositedFile, DepositError, DepositStatus, Experiment, WwPDBDeposition
 from onedep_lib.config import DepositConfig
+from onedep_lib.dsp import deposit_init
 from onedep_lib.enums import Country, ExperimentType, FileType
 from onedep_lib.exceptions import ApiError, ApiUnreachableError
 
@@ -133,6 +134,52 @@ def test_http_200_errors_remain_returned_models(httpserver, client, operation):
     assert result.code == body["code"]
     assert result.message == body["message"]
     assert result.extras == body["extras"]
+
+
+@pytest.mark.parametrize("code", ["invalid_files", "process_running"])
+def test_deposit_reports_processing_refusal(httpserver, client, api_config, tmp_path, code):
+    body = {"code": code, "message": "Processing refused.", "extras": {"keys": []}}
+    httpserver.expect_oneshot_request("/api/v1/depositions/new", method="POST").respond_with_json(_DEPOSIT_RESPONSE)
+    httpserver.expect_oneshot_request("/api/v1/depositions/D_800001/process", method="POST").respond_with_json(body)
+    httpserver.expect_oneshot_request("/api/v1/depositions/D_800001/process", method="POST").respond_with_json(
+        _STATUS_RESPONSE
+    )
+    checks = {
+        "files": [_FILE_RESPONSE],
+        "errors": [{"code": "upload_error", "message": "A required file is missing."}],
+        "warnings": [{"code": "upload_warning", "message": "Review the uploaded files."}],
+    }
+    httpserver.expect_oneshot_request("/api/v1/depositions/D_800001/files/", method="GET").respond_with_json(checks)
+
+    with deposit_init(
+        email="test@example.com",
+        users=["0000-0001-2345-6789"],
+        country=Country.USA,
+        config=api_config,
+        experiment_type=ExperimentType.XRAY,
+        _base_dir=tmp_path,
+        _api_client=client,
+    ) as deposition:
+        with pytest.raises(ApiError, match="Processing refused") as error:
+            deposition.deposit()
+        assert error.value.code == code
+        assert error.value.status_code == 200
+        assert error.value.extras == body["extras"]
+        assert deposition.remote_dep_id == "D_800001"
+        assert deposition.get_upload_checks() == (
+            [DepositError(**checks["errors"][0])],
+            [DepositError(**checks["warnings"][0])],
+        )
+        assert deposition.deposit() == "D_800001"
+
+    httpserver.check_assertions()
+
+
+def test_get_upload_checks_without_diagnostics(httpserver, client):
+    httpserver.expect_oneshot_request("/api/v1/depositions/D_800001/files/", method="GET").respond_with_json(
+        {"files": [_FILE_RESPONSE]}
+    )
+    assert client.get_upload_checks("D_800001") == ([], [])
 
 
 def test_client_derives_api_base_from_site_root(api_config):

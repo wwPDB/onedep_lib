@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import typing
 import uuid
 from dataclasses import fields, replace
 from datetime import datetime, timezone
@@ -17,6 +16,7 @@ from onedep_lib.checks.runner import CheckRunner
 from onedep_lib.checks.types import CheckRunner as CheckRunnerProtocol
 from onedep_lib.config import DepositConfig, _hostname_to_fqdn_key
 from onedep_lib.enums import Country, EMSubType, ExperimentType, FileType
+from onedep_lib.exceptions import ApiError
 from onedep_lib.schemas.local import LocalSchemaProvider
 from onedep_lib.schemas.remote import RemoteSchemaProvider
 from onedep_lib.session.json_store import JsonSessionStore
@@ -338,7 +338,9 @@ class Deposition:
 
         Raises:
             ValueError: If experiment_type has not been set.
-            ApiError: If any API call fails.
+            ApiError: If an API call fails or the server refuses to start processing.
+                If the remote deposition was created, its ID remains available for retrying
+                or calling get_upload_checks().
         """
         if self._session.experiment_type is None:
             raise ValueError(
@@ -384,8 +386,25 @@ class Deposition:
                     description="",
                 )
 
-        self._api_client.process(dep_id)
+        result = self._api_client.process(dep_id)
+        if isinstance(result, DepositError):
+            raise ApiError(
+                result.message,
+                status_code=200,
+                code=result.code,
+                extras=result.extras if isinstance(result.extras, (dict, list)) else None,
+            )
         return dep_id
+
+    def get_upload_checks(self) -> tuple[list[DepositError], list[DepositError]]:
+        """Return the remote deposition's upload check results as (errors, warnings).
+
+        Raises:
+            RuntimeError: If there is no remote deposition for this session.
+        """
+        if self._session.remote_dep_id is None:
+            raise RuntimeError("Call deposit() first to obtain a remote deposition ID.")
+        return self._api_client.get_upload_checks(self._session.remote_dep_id)
 
     def get_status(self) -> DepositStatus | DepositError:
         """Return the current processing status of the remote deposition.
