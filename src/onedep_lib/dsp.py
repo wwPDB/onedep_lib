@@ -60,7 +60,7 @@ def check_auth_key(config: DepositConfig) -> bool:
     """Return True if the configured credentials are valid, False otherwise."""
     try:
         api_client = HttpApiClient(config, auth_provider=TokenStore(config))
-        api_client.get_all_depositions()
+        api_client.verify_credentials()
         return True
     except Exception:  # noqa: BLE001
         return False

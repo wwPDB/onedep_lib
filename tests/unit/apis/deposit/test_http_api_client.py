@@ -268,6 +268,32 @@ def test_unreachable_api_is_not_reported_as_an_auth_failure(httpserver: HTTPServ
     assert unreachable.value.status_code is None
 
 
+@pytest.mark.parametrize("server_page_size", [100, 10])
+def test_get_all_depositions_fetches_every_item(httpserver: HTTPServer, client: HttpApiClient, server_page_size: int):
+    ids = [f"D_{800001 + index}" for index in range(25)]
+    items = [dict(_DEPOSIT_RESPONSE, id=dep_id) for dep_id in ids]
+    for offset in range(0, len(items), server_page_size):
+        httpserver.expect_ordered_request(
+            "/api/v1/depositions/",
+            method="GET",
+            query_string={"offset": str(offset), "limit": "100"},
+        ).respond_with_json({"total": len(items), "items": items[offset : offset + server_page_size]})
+
+    assert [deposition.dep_id for deposition in client.get_all_depositions()] == ids
+
+
+def test_get_all_depositions_raises_on_incomplete_results(httpserver: HTTPServer, client: HttpApiClient):
+    httpserver.expect_ordered_request(
+        "/api/v1/depositions/", method="GET", query_string={"offset": "0", "limit": "100"}
+    ).respond_with_json({"total": 2, "items": [_DEPOSIT_RESPONSE]})
+    httpserver.expect_ordered_request(
+        "/api/v1/depositions/", method="GET", query_string={"offset": "1", "limit": "100"}
+    ).respond_with_json({"total": 2, "items": []})
+
+    with pytest.raises(ApiError, match="Empty depositions page at offset 1 before reaching total 2"):
+        client.get_all_depositions()
+
+
 def test_redirect_updates_base_url_and_retries(httpserver: HTTPServer, api_config):
     correct_base = httpserver.url_for("").rstrip("/")
     httpserver.expect_ordered_request("/api/v1/depositions/", method="GET").respond_with_json(
