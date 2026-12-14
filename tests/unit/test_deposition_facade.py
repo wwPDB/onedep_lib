@@ -1,5 +1,6 @@
 
 import pytest
+from pytest_httpserver import HTTPServer
 
 from onedep_lib import dsp
 from onedep_lib.apis.deposit.models import WwPDBDeposition
@@ -294,21 +295,18 @@ def test_add_nonexistent_file_raises(dep):
         dep.add_file("/nonexistent/path.cif", FileType.MMCIF_COORD)
 
 
-def test_check_auth_key_returns_bool(monkeypatch):
-    class StubAuthClient:
-        def __init__(self, config, auth_provider, **kwargs):
-            self.config = config
-            self.auth_provider = auth_provider
+@pytest.mark.parametrize(("status_code", "expected"), [(200, True), (403, False)])
+def test_check_auth_key_uses_one_page(monkeypatch, httpserver: HTTPServer, status_code: int, expected: bool):
+    monkeypatch.setattr(dsp.TokenStore, "get_access_token", lambda self: "access")
+    httpserver.expect_oneshot_request(
+        "/api/v1/depositions/",
+        method="GET",
+        query_string={"limit": "1"},
+        headers={"Authorization": "Bearer access"},
+    ).respond_with_json({"total": 25, "items": [{"id": "D_800001"}]}, status=status_code)
+    config = DepositConfig(hostname=httpserver.url_for("").rstrip("/"))
 
-        def get_all_depositions(self):
-            return []
-
-    monkeypatch.setattr(dsp, "HttpApiClient", StubAuthClient)
-
-    result = dsp.check_auth_key(DepositConfig(access_token="access", refresh_token="refresh"))
-
-    assert isinstance(result, bool)
-    assert result is True
+    assert dsp.check_auth_key(config) is expected
 
 
 def test_deposit_resume_restores_session(dep, tmp_path, stub_api):

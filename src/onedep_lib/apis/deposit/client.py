@@ -247,6 +247,10 @@ class HttpApiClient:
                 h.update(chunk)
         return h.hexdigest()
 
+    def verify_credentials(self) -> None:
+        """Check whether the API accepts the current credentials."""
+        self._get("depositions/", params={"limit": 1})
+
     # --- ApiClient Protocol implementation ---
 
     def create_deposition(
@@ -275,12 +279,20 @@ class HttpApiClient:
         return WwPDBDeposition(**data)
 
     def get_all_depositions(self) -> list[WwPDBDeposition]:
-        data = self._get("depositions/")
-        depositions = []
-        for item in data.get("items", []):
-            item["dep_id"] = item.pop("id")
-            depositions.append(WwPDBDeposition(**item))
-        return depositions
+        depositions: list[WwPDBDeposition] = []
+        while True:
+            offset = len(depositions)
+            data = self._get("depositions/", params={"offset": offset, "limit": 100})
+            items = data.get("items", [])
+            for item in items:
+                item["dep_id"] = item.pop("id")
+                depositions.append(WwPDBDeposition(**item))
+
+            total = data.get("total")
+            if total is None or len(depositions) >= total:
+                return depositions
+            if not items:
+                raise ApiError(f"Empty depositions page at offset {offset} before reaching total {total}", 502)
 
     def upload_file(
         self,
